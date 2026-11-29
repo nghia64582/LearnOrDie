@@ -55,6 +55,41 @@ JOG_KEYS = {
 # cleared on some GRBL 1.1 builds, so it would be lost after STOP.
 SET_ZERO_CMD = "G10 L20 P1 X0 Y0\n"
 
+# Realtime '?' poll while a job is running. GRBL replies immediately with a
+# '<' status report; the query does not enter the planner queue.
+STATUS_POLL_INTERVAL_MS = 250
+STATUS_POLL_INTERVAL_S = STATUS_POLL_INTERVAL_MS / 1000.0
+
+# Truncate the "current line" label so a long comment does not stretch the UI.
+RUN_LINE_MAX_CHARS = 52
+
+
+def format_duration(seconds):
+    """Format a duration as m:ss, or h:mm:ss when >= 1 hour."""
+    try:
+        total = int(round(float(seconds)))
+    except (TypeError, ValueError):
+        total = 0
+    negative = total < 0
+    total = abs(total)
+    m, s = divmod(total, 60)
+    h, m = divmod(m, 60)
+    if h:
+        body = f"{h}:{m:02d}:{s:02d}"
+    else:
+        body = f"{m}:{s:02d}"
+    return f"-{body}" if negative else body
+
+
+def format_run_line(index, total, text, max_chars=RUN_LINE_MAX_CHARS):
+    """Build the 'Line i / n: G1 ...' label, truncating a long command."""
+    body = " ".join((text or "").strip().split())
+    if len(body) > max_chars:
+        body = body[: max(1, max_chars - 3)] + "..."
+    if not body:
+        return f"Line {index} / {total}"
+    return f"Line {index} / {total}: {body}"
+
 
 def estimate_gcode_times(lines):
     """
@@ -182,6 +217,15 @@ class MachineTab(tk.Frame):
         self._connected_baud = None
         self._machine_state = None
         self._run_thread = None
+        self._cached_wco = None
+        self._bf_capacity = None
+        self._live_status = None
+        self._last_status_poll = 0.0
+        self._status_poll_after_id = None
+        self._run_started_at = None
+        self._run_line_index = 0
+        self._run_line_count = 0
+        self._progress_percent = 0
         self.build_ui()
         self.bind_jog_keys()
 
@@ -241,12 +285,26 @@ class MachineTab(tk.Frame):
         row += 1
 
         self.progress_bar = ttk.Progressbar(controls, orient="horizontal",
-                                             length=200, mode="determinate")
-        self.progress_bar.grid(row=row, column=1)
+                                             length=280, mode="determinate")
+        self.progress_bar.grid(row=row, column=0, columnspan=3, sticky="ew", pady=(2, 0))
         row += 1
 
-        self.progress = tk.Label(controls, text="Progress: 0%", font=self.font)
-        self.progress.grid(row=row, column=1)
+        self.progress = tk.Label(
+            controls, text="Progress: 0%", font=self.font, anchor="w",
+        )
+        self.progress.grid(row=row, column=0, columnspan=3, sticky="w")
+        row += 1
+
+        self.run_line_label = tk.Label(
+            controls, text="Line —", font=self.font, anchor="w",
+        )
+        self.run_line_label.grid(row=row, column=0, columnspan=3, sticky="w")
+        row += 1
+
+        self.live_status_label = tk.Label(
+            controls, text="State —", font=self.font, anchor="w",
+        )
+        self.live_status_label.grid(row=row, column=0, columnspan=3, sticky="w", pady=(0, 4))
         row += 1
 
         # ---- Jog: di chuyen nhanh dau laser bang G0 (phim W/A/S/D) ----
@@ -454,6 +512,8 @@ class MachineTab(tk.Frame):
         self.app.ser = None
         self._connected_port = None
         self._connected_baud = None
+        self._cancel_status_poll()
+        self._clear_live_status_cache()
         if ser is None:
             return
         try:
@@ -481,6 +541,10 @@ class MachineTab(tk.Frame):
         detail = f"{context}: {exc}"
         self.log(detail)
         self._reset_run_buttons()
+        try:
+            self.after(0, self._reset_live_run_ui)
+        except Exception:
+            pass
         self._set_connection_status(detail, connected=False)
 
     def connect_serial(self):
@@ -512,6 +576,8 @@ class MachineTab(tk.Frame):
             self._connected_port = port
             self._connected_baud = BAUD_RATE
             self.stop_event.clear()
+            self._cancel_status_poll()
+            self._clear_live_status_cache()
             self._machine_state = "Idle"
             self._set_connection_status(
                 f"Connected ({port} @ {BAUD_RATE})", connected=True
@@ -541,6 +607,12 @@ class MachineTab(tk.Frame):
         # then closes the port.
         self.shutdown_connection()
         self._reset_run_buttons()
+        self._reset_live_run_ui()
+        if getattr(self, "live_status_label", None) is not None:
+            try:
+                self.live_status_label.config(text="State —")
+            except Exception:
+                pass
         self.log("Disconnected")
         self._set_connection_status("Disconnected", connected=False)
 
@@ -616,28 +688,37 @@ class MachineTab(tk.Frame):
                 self.log(f"Timeout waiting response for: {line.strip()}")
                 return False
 
+            if self.is_running and not self.stop_event.is_set():
+                self._maybe_write_status_query()
+
             ser = getattr(self.app, "ser", None)
             if ser is None:
                 return False
             try:
-                resp = ser.readline().decode(errors="ignore").strip().lower()
+                raw = ser.readline().decode(errors="ignore").strip()
             except self._serial_exc_types() as e:
                 self._handle_connection_lost(e, "Connection lost")
                 return False
 
-            if not resp:
+            if not raw:
                 # timeout=0 ports (tests / non-blocking) must not busy-spin.
                 to = float(getattr(ser, "timeout", 1) or 0)
                 if to <= 0:
                     self.log(f"Timeout waiting response for: {line.strip()}")
                     return False
                 continue
+            if raw.startswith("<"):
+                # Status reports interleave with 'ok' when '?' is polled
+                # mid-wait. Do not treat them as a non-ok failure.
+                self._handle_status_report(raw)
+                continue
+            resp = raw.lower()
             if resp == "ok":
                 return True
             if resp.startswith("error"):
                 self.log(f"GRBL error for line '{line.strip()}': {resp}")
                 return False
-            self.log(f"Ignored response: {resp}")
+            self.log(f"Ignored response: {raw}")
 
     # ---------------- RUN / STOP ----------------
 
@@ -662,12 +743,18 @@ class MachineTab(tk.Frame):
 
         self.line_times = estimate_gcode_times(lines)
         self.total_time = sum(self.line_times) or 1.0
+        self._progress_percent = 0
+        self._run_line_index = 0
+        self._run_line_count = len(lines)
+        self._run_started_at = None
 
         self.stop_event.clear()
         self.is_running = True
         self.btn_run.config(state="disabled")
         self.btn_stop.config(state="normal")
         self._sync_set_zero_button()
+        self._update_run_line_ui(0, len(lines), "")
+        self._refresh_progress_text()
 
         try:
             with self.serial_lock:
@@ -677,6 +764,8 @@ class MachineTab(tk.Frame):
                     self.is_running = False
                     self.btn_run.config(state="normal")
                     self.btn_stop.config(state="disabled")
+                    self._sync_set_zero_button()
+                    self._reset_live_run_ui()
                     return
                 ser.reset_input_buffer()
         except self._serial_exc_types() as e:
@@ -684,9 +773,13 @@ class MachineTab(tk.Frame):
             self.is_running = False
             self.btn_run.config(state="normal")
             self.btn_stop.config(state="disabled")
+            self._sync_set_zero_button()
+            self._reset_live_run_ui()
             return
 
         self.log(f"Starting GCODE run ({len(lines)} lines)")
+        self._run_started_at = time.monotonic()
+        self._schedule_run_status_poll()
         self._run_thread = threading.Thread(
             target=self._run_gcode_worker, args=(lines,), daemon=True
         )
@@ -739,19 +832,82 @@ class MachineTab(tk.Frame):
         return tuple(float(v) for v in match.groups())
 
     @staticmethod
-    def _parse_grbl_wpos(line):
+    def _parse_grbl_wpos(line, cached_wco=None):
         """Work position (x, y, z) from a GRBL status report, or None.
 
-        Uses WPos when present; otherwise MPos minus WCO.
+        Uses WPos when present; otherwise MPos minus WCO (from this
+        report, or cached_wco when GRBL omitted the periodic WCO field).
         """
         wpos = MachineTab._parse_xyz_field(line, "WPos")
         if wpos is not None:
             return wpos
         mpos = MachineTab._parse_xyz_field(line, "MPos")
-        wco = MachineTab._parse_xyz_field(line, "WCO")
+        wco = MachineTab._parse_xyz_field(line, "WCO") or cached_wco
         if mpos is not None and wco is not None:
             return tuple(a - b for a, b in zip(mpos, wco))
         return None
+
+    @staticmethod
+    def _parse_bf_field(line):
+        """(planner blocks free, RX bytes free) from Bf:n,m, or None."""
+        match = re.search(r"Bf:(\d+),(\d+)", line or "")
+        if not match:
+            return None
+        return int(match.group(1)), int(match.group(2))
+
+    @staticmethod
+    def _parse_fs_field(line):
+        """(feed, spindle/laser speed) from FS:f,s, or None."""
+        match = re.search(
+            r"FS:(-?\d+\.?\d*),(-?\d+\.?\d*)",
+            line or "",
+        )
+        if not match:
+            return None
+        return float(match.group(1)), float(match.group(2))
+
+    @staticmethod
+    def _parse_status_report(line, cached_wco=None, bf_capacity=None):
+        """Parse a GRBL '<' status report into a dict, or None if not one.
+
+        Keys: state, wpos, mpos, wco, buf_planner, buf_rx, buf_queued,
+        feed, speed. wco is only set when the report itself includes WCO.
+        wpos uses cached_wco when MPos is present but WCO is omitted.
+        buf_queued is capacity - free when a capacity is known or this
+        free count raises the high-water mark.
+        """
+        raw = (line or "").strip()
+        if not raw.startswith("<"):
+            return None
+        state = MachineTab._parse_grbl_state(raw)
+        if not state:
+            return None
+        wco = MachineTab._parse_xyz_field(raw, "WCO")
+        mpos = MachineTab._parse_xyz_field(raw, "MPos")
+        wpos = MachineTab._parse_grbl_wpos(raw, cached_wco=cached_wco)
+        bf = MachineTab._parse_bf_field(raw)
+        fs = MachineTab._parse_fs_field(raw)
+        buf_planner = bf[0] if bf else None
+        buf_rx = bf[1] if bf else None
+        buf_queued = None
+        if buf_planner is not None:
+            cap = bf_capacity
+            if cap is None or buf_planner > cap:
+                cap = buf_planner
+            buf_queued = max(0, cap - buf_planner)
+        info = {
+            "state": state,
+            "wpos": wpos,
+            "mpos": mpos,
+            "wco": wco,
+            "buf_planner": buf_planner,
+            "buf_rx": buf_rx,
+            "buf_queued": buf_queued,
+            "feed": fs[0] if fs else None,
+            "speed": fs[1] if fs else None,
+            "raw": raw,
+        }
+        return info
 
     def _apply_machine_state(self, state):
         """Reflect Idle / Alarm / Hold (etc.) on the connection status label."""
@@ -779,6 +935,131 @@ class MachineTab(tk.Frame):
             )
         else:
             self._set_connection_status(f"{base} — {key}", connected=True)
+
+    def _clear_live_status_cache(self):
+        self._cached_wco = None
+        self._bf_capacity = None
+        self._live_status = None
+        self._last_status_poll = 0.0
+
+    def _handle_status_report(self, line):
+        """Parse a '<' report, cache WCO, and refresh the live-status UI."""
+        info = self._parse_status_report(
+            line,
+            cached_wco=self._cached_wco,
+            bf_capacity=self._bf_capacity,
+        )
+        if not info:
+            return None
+        if info.get("wco") is not None:
+            self._cached_wco = info["wco"]
+        if info.get("buf_planner") is not None:
+            free = info["buf_planner"]
+            if self._bf_capacity is None or free > self._bf_capacity:
+                self._bf_capacity = free
+            cap = self._bf_capacity
+            info["buf_queued"] = max(0, cap - free) if cap is not None else info.get("buf_queued")
+        self._live_status = info
+        state = info.get("state")
+        if state:
+            self._apply_machine_state(state)
+        self.after(0, self._update_live_status_ui)
+        return info
+
+    @staticmethod
+    def _format_live_status(info):
+        if not info:
+            return "State —"
+        parts = [info.get("state") or "—"]
+        wpos = info.get("wpos")
+        if wpos is not None:
+            parts.append(f"WPos {wpos[0]:.3f}, {wpos[1]:.3f}")
+        free = info.get("buf_planner")
+        queued = info.get("buf_queued")
+        if free is not None and queued is not None:
+            parts.append(f"Buf {free} free / {queued} queued")
+        elif free is not None:
+            parts.append(f"Buf {free} free")
+        feed = info.get("feed")
+        if feed is not None:
+            parts.append(f"F {feed:g}")
+        speed = info.get("speed")
+        if speed is not None and speed > 0:
+            parts.append(f"S {speed:g}")
+        return "   ".join(parts)
+
+    def _update_live_status_ui(self):
+        label = getattr(self, "live_status_label", None)
+        if label is None:
+            return
+        try:
+            if not self.winfo_exists():
+                return
+            label.config(text=self._format_live_status(self._live_status))
+            if self.is_running or self._run_started_at is not None:
+                self._refresh_progress_text()
+        except Exception:
+            pass
+
+    def _maybe_write_status_query(self, min_interval=STATUS_POLL_INTERVAL_S):
+        """Send realtime '?' at most once per interval. Does not drain or read."""
+        if self.stop_event.is_set() or not self._is_connected():
+            return False
+        now = time.monotonic()
+        if now - self._last_status_poll < min_interval:
+            return False
+        try:
+            self._write_realtime(b"?")
+            self._last_status_poll = now
+            return True
+        except self._serial_exc_types() as e:
+            self._handle_connection_lost(e, "Connection lost")
+            return False
+        except RuntimeError:
+            return False
+
+    def _cancel_status_poll(self):
+        ident = getattr(self, "_status_poll_after_id", None)
+        self._status_poll_after_id = None
+        if ident is None:
+            return
+
+        def cancel():
+            try:
+                self.after_cancel(ident)
+            except Exception:
+                pass
+
+        try:
+            if threading.current_thread() is threading.main_thread():
+                cancel()
+            else:
+                self.after(0, cancel)
+        except Exception:
+            pass
+
+    def _schedule_run_status_poll(self):
+        self._cancel_status_poll()
+        if not self.is_running or not self._is_connected():
+            return
+        try:
+            self._status_poll_after_id = self.after(
+                STATUS_POLL_INTERVAL_MS, self._run_status_poll_tick
+            )
+        except Exception:
+            self._status_poll_after_id = None
+
+    def _run_status_poll_tick(self):
+        self._status_poll_after_id = None
+        if not self.is_running or not self._is_connected() or self.stop_event.is_set():
+            return
+        try:
+            if self.winfo_exists():
+                self._refresh_progress_text()
+        except Exception:
+            pass
+        self._maybe_write_status_query()
+        self._schedule_run_status_poll()
 
     def _incoming_lines(self, timeout):
         """Yield decoded serial lines until timeout. Avoids a tight loop in tests."""
@@ -833,6 +1114,7 @@ class MachineTab(tk.Frame):
         for line in self._incoming_lines(timeout):
             state = self._parse_grbl_state(line)
             if state:
+                self._handle_status_report(line)
                 return state, line
         return None, None
 
@@ -977,7 +1259,9 @@ class MachineTab(tk.Frame):
         self.log("STOP requested by user")
 
         # Stop the streaming worker first so it will not send more lines,
-        # then halt motion and reset the controller.
+        # then halt motion and reset the controller. Cancel '?' polling
+        # so a status query cannot sneak in between feed-hold and reset.
+        self._cancel_status_poll()
         self.stop_event.set()
 
         if self.app.ser:
@@ -1028,15 +1312,20 @@ class MachineTab(tk.Frame):
         self._sync_set_zero_button()
 
     def _run_gcode_worker(self, lines):
-        elapsed_time = 0.0
+        buffered_time = 0.0
         had_error = False
         stopped = False
+        total = len(lines)
+        if self._run_started_at is None:
+            self._run_started_at = time.monotonic()
+        self.after(0, self._schedule_run_status_poll)
 
         for i, line in enumerate(lines):
             if self.stop_event.is_set():
                 stopped = True
                 break
 
+            self.after(0, self._update_run_line_ui, i + 1, total, line)
             gcode_line = line + "\n"
             ok = self._send_line_and_wait_ok(gcode_line)
 
@@ -1047,8 +1336,8 @@ class MachineTab(tk.Frame):
                     had_error = True
                 break
 
-            elapsed_time += self.line_times[i]
-            percent = min(int(elapsed_time / self.total_time * 100), 100)
+            buffered_time += self.line_times[i]
+            percent = min(int(buffered_time / self.total_time * 100), 100)
             self.after(0, self._update_progress, percent)
 
         # Nếu không phải do Stop chủ động (đã tự gửi M5/reset trong stop_gcode),
@@ -1058,16 +1347,80 @@ class MachineTab(tk.Frame):
 
         self.after(0, self._on_run_finished, had_error, stopped)
 
+    def _run_elapsed_remaining(self):
+        """(elapsed, remaining) in seconds from wall clock vs the line-time plan.
+
+        Remaining is total_time - elapsed, so a buffered-ahead progress bar
+        does not shrink the countdown too early. Negative remaining means
+        the job is running longer than the estimate.
+        """
+        if self._run_started_at is None:
+            return 0.0, self.total_time
+        elapsed = max(0.0, time.monotonic() - self._run_started_at)
+        remaining = self.total_time - elapsed
+        return elapsed, remaining
+
+    def _progress_label_text(self, percent=None):
+        if percent is None:
+            percent = self._progress_percent
+        elapsed, remaining = self._run_elapsed_remaining()
+        parts = [f"Progress: {percent}% (buffered)"]
+        if self._run_started_at is not None or self.is_running:
+            parts.append(f"Elapsed {format_duration(elapsed)}")
+            if remaining >= 0:
+                parts.append(f"Remaining {format_duration(remaining)}")
+            else:
+                parts.append(f"Overtime {format_duration(-remaining)}")
+        return "   ".join(parts)
+
+    def _refresh_progress_text(self):
+        label = getattr(self, "progress", None)
+        if label is None:
+            return
+        try:
+            if not self.winfo_exists():
+                return
+            label.config(text=self._progress_label_text())
+            self.progress_bar["value"] = self._progress_percent
+        except Exception:
+            pass
+
+    def _update_run_line_ui(self, index, total, text):
+        self._run_line_index = index
+        self._run_line_count = total
+        label = getattr(self, "run_line_label", None)
+        if label is None:
+            return
+        try:
+            if not self.winfo_exists():
+                return
+            if index <= 0 or total <= 0:
+                label.config(text="Line —")
+            else:
+                label.config(text=format_run_line(index, total, text))
+        except Exception:
+            pass
+
     def _update_progress(self, percent):
-        self.progress.config(text=f"Progress: {percent}%")
-        self.progress_bar["value"] = percent
+        self._progress_percent = percent
+        self._refresh_progress_text()
+
+    def _reset_live_run_ui(self, keep_times=False):
+        self._cancel_status_poll()
+        if not keep_times:
+            self._run_started_at = None
+            self._progress_percent = 0
+        self._update_run_line_ui(0, 0, "")
+        self._refresh_progress_text()
 
     def _on_run_finished(self, had_error, stopped):
         already_idle = not self.is_running
         self.is_running = False
+        self._cancel_status_poll()
         self.btn_run.config(state="normal")
         self.btn_stop.config(state="disabled")
         self._sync_set_zero_button()
+        self._refresh_progress_text()
         # Disconnect / unexpected drop already reported the outcome.
         if already_idle:
             return

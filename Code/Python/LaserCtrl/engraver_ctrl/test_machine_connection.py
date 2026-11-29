@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for Engraver/Machine serial connect, disconnect, STOP recovery, jog, and Set Zero."""
+"""Tests for Engraver/Machine serial connect, disconnect, STOP recovery, jog, Set Zero, and live run status."""
 
 from __future__ import annotations
 
@@ -73,7 +73,7 @@ class FakeSerial:
             mpos = ",".join(f"{v:.3f}" for v in self.mpos)
             wco = ",".join(f"{v:.3f}" for v in self.wco)
             self._responses.append(
-                f"<{self.state}|MPos:{mpos}|WCO:{wco}|FS:0,0>\n".encode()
+                f"<{self.state}|MPos:{mpos}|Bf:15,128|WCO:{wco}|FS:0,0>\n".encode()
             )
             return
         text = data.decode(errors="ignore").strip()
@@ -558,6 +558,193 @@ class MachineConnectionTests(unittest.TestCase):
         self.assertFalse(any(b"G92" in w for w in fake.writes))
         self.assertEqual(fake.wco[:2], [1.0, 1.0])
         self.assertTrue(_is_enabled(self.tab.btn_set_zero))
+
+    def _attach_connected(self, fake=None, port="COM3"):
+        if fake is None:
+            fake = FakeSerial()
+        self.host.ser = fake
+        self.tab._connected_port = port
+        self.tab._connected_baud = 115200
+        self.tab._set_connection_status(f"Connected ({port} @ 115200)", connected=True)
+        self.tab._machine_state = "Idle"
+        return fake
+
+    def test_format_duration_and_run_line(self):
+        from engraver_ctrl.tab_machine import (
+            RUN_LINE_MAX_CHARS,
+            format_duration,
+            format_run_line,
+        )
+
+        self.assertEqual(format_duration(0), "0:00")
+        self.assertEqual(format_duration(12), "0:12")
+        self.assertEqual(format_duration(65), "1:05")
+        self.assertEqual(format_duration(3725), "1:02:05")
+        self.assertEqual(format_duration(-3), "-0:03")
+        self.assertEqual(
+            format_run_line(152, 840, "G1 X12.5 Y30 F600"),
+            "Line 152 / 840: G1 X12.5 Y30 F600",
+        )
+        long_cmd = "G1 " + "X" * 80
+        label = format_run_line(1, 2, long_cmd)
+        self.assertTrue(label.startswith("Line 1 / 2: "))
+        self.assertTrue(label.endswith("..."))
+        body = label.split(": ", 1)[1]
+        self.assertLessEqual(len(body), RUN_LINE_MAX_CHARS)
+
+    def test_parse_status_report_and_cached_wco(self):
+        from engraver_ctrl.tab_machine import MachineTab
+
+        first = MachineTab._parse_status_report(
+            "<Idle|MPos:10.000,5.000,0.000|WCO:10.000,5.000,0.000|Bf:15,128|FS:0,0>"
+        )
+        self.assertEqual(first["state"], "Idle")
+        self.assertEqual(first["wpos"], (0.0, 0.0, 0.0))
+        self.assertEqual(first["wco"], (10.0, 5.0, 0.0))
+        self.assertEqual(first["buf_planner"], 15)
+        self.assertEqual(first["buf_queued"], 0)
+        self.assertEqual(first["feed"], 0.0)
+
+        later = MachineTab._parse_status_report(
+            "<Run|MPos:12.500,30.000,0.000|Bf:12,128|FS:600,1000>",
+            cached_wco=first["wco"],
+            bf_capacity=15,
+        )
+        self.assertEqual(later["state"], "Run")
+        self.assertEqual(later["wpos"], (2.5, 25.0, 0.0))
+        self.assertIsNone(later["wco"])
+        self.assertEqual(later["buf_planner"], 12)
+        self.assertEqual(later["buf_queued"], 3)
+        self.assertEqual(later["feed"], 600.0)
+        self.assertEqual(later["speed"], 1000.0)
+
+        self.assertEqual(
+            MachineTab._parse_grbl_wpos(
+                "<Idle|MPos:12.000,8.000,1.000|FS:0,0>",
+                cached_wco=(10.0, 5.0, 0.0),
+            ),
+            (2.0, 3.0, 1.0),
+        )
+        self.assertIsNone(
+            MachineTab._parse_status_report("ok")
+        )
+
+    def test_handle_status_report_caches_wco_and_updates_label(self):
+        from engraver_ctrl.tab_machine import STATUS_CONNECTED_FG, STATUS_HOLD_FG
+
+        self._attach_connected()
+        self.tab._handle_status_report(
+            "<Idle|MPos:10.000,5.000,0.000|WCO:10.000,5.000,0.000|Bf:15,128|FS:0,0>"
+        )
+        self.assertEqual(self.tab._cached_wco, (10.0, 5.0, 0.0))
+        self.assertEqual(self.tab._bf_capacity, 15)
+
+        self.tab._handle_status_report(
+            "<Run|MPos:12.500,30.000,0.000|Bf:12,128|FS:600,1000>"
+        )
+        self.root.update()
+        self.assertEqual(self.tab._machine_state, "Run")
+        self.assertEqual(self.tab._live_status["wpos"], (2.5, 25.0, 0.0))
+        text = self.tab.live_status_label.cget("text")
+        self.assertIn("Run", text)
+        self.assertIn("WPos 2.500, 25.000", text)
+        self.assertIn("Buf 12 free / 3 queued", text)
+        self.assertIn("F 600", text)
+        self.assertIn("S 1000", text)
+        self.assertIn("— Run", self.tab.connection_status.cget("text"))
+        self.assertEqual(str(self.tab.connection_status.cget("fg")), STATUS_CONNECTED_FG)
+
+        self.tab._handle_status_report(
+            "<Hold:0|MPos:12.500,30.000,0.000|Bf:15,128|FS:0,0>"
+        )
+        self.root.update()
+        self.assertEqual(self.tab._machine_state, "Hold")
+        self.assertIn("Hold", self.tab.live_status_label.cget("text"))
+        self.assertEqual(str(self.tab.connection_status.cget("fg")), STATUS_HOLD_FG)
+
+    def test_send_line_dispatches_interleaved_status_then_ok(self):
+        fake = FakeSerial(auto=False)
+        self._attach_connected(fake)
+        self.tab._cached_wco = (10.0, 5.0, 0.0)
+        self.tab._bf_capacity = 15
+        fake._responses = [
+            b"<Run|MPos:12.500,30.000,0.000|Bf:12,128|FS:600,0>\n",
+            b"ok\n",
+        ]
+        logged = []
+        self.tab.log = lambda msg: logged.append(msg)
+
+        ok = self.tab._send_line_and_wait_ok("G1 X12.5 Y30 F600\n")
+        self.root.update()
+
+        self.assertTrue(ok)
+        self.assertFalse(any("Ignored response" in m for m in logged), logged)
+        self.assertEqual(self.tab._machine_state, "Run")
+        self.assertEqual(self.tab._live_status["wpos"], (2.5, 25.0, 0.0))
+        text = self.tab.live_status_label.cget("text")
+        self.assertIn("Run", text)
+        self.assertIn("WPos 2.500, 25.000", text)
+        self.assertIn("Buf 12 free / 3 queued", text)
+        self.assertIn("F 600", text)
+
+    def test_run_worker_updates_line_progress_and_times(self):
+        from engraver_ctrl.tab_machine import estimate_gcode_times
+
+        fake = self._attach_connected()
+        lines = ["G0 X10", "G1 Y10 F600"]
+        self.tab.line_times = estimate_gcode_times(lines)
+        self.tab.total_time = sum(self.tab.line_times) or 1.0
+        self.tab.is_running = True
+        self.tab._run_started_at = time.monotonic() - 1.25
+        self.tab.stop_event.clear()
+
+        self.tab._run_gcode_worker(lines)
+        self.root.update()
+
+        self.assertFalse(self.tab.is_running)
+        self.assertEqual(
+            self.tab.run_line_label.cget("text"),
+            "Line 2 / 2: G1 Y10 F600",
+        )
+        progress = self.tab.progress.cget("text")
+        self.assertIn("Progress: 100% (buffered)", progress)
+        self.assertIn("Elapsed", progress)
+        self.assertTrue("Remaining" in progress or "Overtime" in progress)
+        self.assertEqual(self.tab.progress_bar["value"], 100)
+        # Worker also turns the laser off with a trailing M5.
+        self.assertTrue(fake.wrote_bytes(b"G0 X10"))
+        self.assertTrue(fake.wrote_bytes(b"G1 Y10 F600"))
+        self.assertTrue(fake.wrote_bytes(b"M5"))
+
+    def test_status_poll_tick_writes_query_during_run(self):
+        fake = self._attach_connected()
+        self.tab.is_running = True
+        self.tab.stop_event.clear()
+        writes_before = list(fake.writes)
+
+        self.tab._run_status_poll_tick()
+
+        new_writes = fake.writes[len(writes_before):]
+        self.assertTrue(any(w == b"?" for w in new_writes), new_writes)
+        self.assertIsNotNone(self.tab._status_poll_after_id)
+        self.tab._cancel_status_poll()
+        self.assertIsNone(self.tab._status_poll_after_id)
+        self.tab.is_running = False
+
+    def test_stop_cancels_status_poll(self):
+        fake = FakeSerial(reset_alarm=True)
+        self._attach_connected(fake)
+        self.tab.is_running = True
+        self.tab.stop_event.clear()
+        self.tab._schedule_run_status_poll()
+        self.assertIsNotNone(self.tab._status_poll_after_id)
+
+        self.tab.stop_gcode()
+
+        self.assertIsNone(self.tab._status_poll_after_id)
+        self.assertFalse(self.tab.is_running)
+        self.assertTrue(fake.wrote_bytes(b"!"))
+        self.assertTrue(fake.wrote_bytes(b"\x18"))
 
 
 if __name__ == "__main__":
