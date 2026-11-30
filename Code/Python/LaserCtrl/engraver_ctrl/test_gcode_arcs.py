@@ -241,14 +241,16 @@ class MachineEstimateTests(unittest.TestCase):
                 "G2 X3.5 Y40 I-1.5 J0\n"
             )
             preview.load(g)
-            self.assertGreater(preview.current_step, 0)
-            self.assertEqual(preview.current_step, len(preview.steps))
-            arc_steps = [s for s in preview.steps if s.get("arc")]
-            self.assertGreater(len(arc_steps), 8)
-            ys = [s["y2"] for s in arc_steps]
+            self.assertGreater(len(preview.segments), 0)
+            self.assertEqual(preview.current_step, len(preview.segments))
+            arcs = [s for s in preview.segments if getattr(s, "arc", False)]
+            self.assertEqual(len(arcs), 2)
+            self.assertGreater(len(arcs[0].points), 8)
+            cap_ys = [p[1] for p in arcs[0].points]
+            hole_ys = [p[1] for p in arcs[1].points]
             # The G3 cap bulges down toward Y=0; the hole has Y around 40.
-            self.assertLess(min(ys), 1.0)
-            self.assertGreater(max(ys), 38.0)
+            self.assertLess(min(cap_ys), 1.0)
+            self.assertGreater(min(hole_ys), 38.0)
         finally:
             root.destroy()
 

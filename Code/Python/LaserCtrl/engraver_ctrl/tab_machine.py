@@ -14,8 +14,12 @@ import math
 from datetime import datetime
 
 from engraver_ctrl.gcode_arcs import arc_length
-from engraver_ctrl.tab_simulate import TabSimulate
 from engraver_ctrl.paths import CUT_PLAN_GCODE_PATH
+from engraver_ctrl.live_preview import (
+    GcodePreviewRenderer,
+    LiveGcodePreview,
+    classify_run_progress,
+)
 from common.ui import ui_font, mono_font, make_button, SIZE_SM
 
 # ---- Cấu hình ước lượng thời gian, chỉnh theo máy thực tế của bạn ----
@@ -160,46 +164,6 @@ def estimate_gcode_times(lines):
     return times
 
 
-class GcodePreviewRenderer:
-    """
-    Ve preview gcode len 1 canvas, dung lai cac ham parse/ve cua
-    TabSimulate (khong copy code). Cac ham do chi can cac thuoc tinh
-    canvas, steps, current_step, min/max_x/y, scale, offset_x/y.
-    """
-
-    parse_gcode = TabSimulate.parse_gcode
-    extract_axis = TabSimulate.extract_axis
-    calculate_bounds = TabSimulate.calculate_bounds
-    recompute_transform = TabSimulate.recompute_transform
-    transform = TabSimulate.transform
-    choose_grid_step = TabSimulate.choose_grid_step
-    draw_grid = TabSimulate.draw_grid
-    draw = TabSimulate.draw
-
-    def __init__(self, canvas):
-        self.canvas = canvas
-        self.steps = []
-        self.current_step = 0
-        self.min_x = 0
-        self.max_x = 100
-        self.min_y = 0
-        self.max_y = 100
-        self.scale = 1.0
-        self.offset_x = 0.0
-        self.offset_y = 0.0
-
-    def load(self, content):
-        # Ve toan bo file (current_step = so buoc)
-        self.steps = self.parse_gcode(content)
-        self.current_step = len(self.steps)
-        self.calculate_bounds()
-        self.redraw()
-
-    def redraw(self):
-        self.recompute_transform()
-        self.draw()
-
-
 class MachineTab(tk.Frame):
     def __init__(self, parent, app):
         super().__init__(parent)
@@ -226,8 +190,12 @@ class MachineTab(tk.Frame):
         self._run_line_index = 0
         self._run_line_count = 0
         self._progress_percent = 0
+        self._run_accepted_index = 0
+        self._last_preview_update = 0.0
+        self._preview_update_after_id = None
         self.build_ui()
         self.bind_jog_keys()
+        self.bind("<Destroy>", self._on_tab_destroy, add="+")
 
         # Preview file gcode ngay khi mo tab
         self.after_idle(self.preview_gcode)
@@ -356,7 +324,7 @@ class MachineTab(tk.Frame):
                                         highlightthickness=0)
         self.preview_canvas.grid(row=1, column=0, sticky="nsew", pady=(5, 0))
 
-        self.preview = GcodePreviewRenderer(self.preview_canvas)
+        self.preview = LiveGcodePreview(self.preview_canvas)
         self.preview_canvas.bind("<Configure>", self.on_preview_resize)
 
     # ---------------- LOG ----------------
@@ -745,8 +713,13 @@ class MachineTab(tk.Frame):
         self.total_time = sum(self.line_times) or 1.0
         self._progress_percent = 0
         self._run_line_index = 0
+        self._run_accepted_index = 0
         self._run_line_count = len(lines)
         self._run_started_at = None
+        try:
+            self.preview.load_lines(lines)
+        except Exception as e:
+            self.log(f"Live preview load failed: {e}")
 
         self.stop_event.clear()
         self.is_running = True
@@ -779,6 +752,8 @@ class MachineTab(tk.Frame):
 
         self.log(f"Starting GCODE run ({len(lines)} lines)")
         self._run_started_at = time.monotonic()
+        self._preview_message = ""
+        self._refresh_live_preview(force=True)
         self._schedule_run_status_poll()
         self._run_thread = threading.Thread(
             target=self._run_gcode_worker, args=(lines,), daemon=True
@@ -998,6 +973,8 @@ class MachineTab(tk.Frame):
             label.config(text=self._format_live_status(self._live_status))
             if self.is_running or self._run_started_at is not None:
                 self._refresh_progress_text()
+            if self.is_running:
+                self._refresh_live_preview()
         except Exception:
             pass
 
@@ -1019,6 +996,7 @@ class MachineTab(tk.Frame):
             return False
 
     def _cancel_status_poll(self):
+        self._cancel_preview_refresh()
         ident = getattr(self, "_status_poll_after_id", None)
         self._status_poll_after_id = None
         if ident is None:
@@ -1263,6 +1241,10 @@ class MachineTab(tk.Frame):
         # so a status query cannot sneak in between feed-hold and reset.
         self._cancel_status_poll()
         self.stop_event.set()
+        try:
+            self.preview.reset_to_static()
+        except Exception:
+            pass
 
         if self.app.ser:
             try:
@@ -1336,9 +1318,11 @@ class MachineTab(tk.Frame):
                     had_error = True
                 break
 
+            self._run_accepted_index = i + 1
             buffered_time += self.line_times[i]
             percent = min(int(buffered_time / self.total_time * 100), 100)
             self.after(0, self._update_progress, percent)
+            self.after(0, self._refresh_live_preview)
 
         # Nếu không phải do Stop chủ động (đã tự gửi M5/reset trong stop_gcode),
         # vẫn đảm bảo tắt laser trong trường hợp lỗi thường hoặc chạy xong bình thường
@@ -1410,8 +1394,15 @@ class MachineTab(tk.Frame):
         if not keep_times:
             self._run_started_at = None
             self._progress_percent = 0
+            self._run_accepted_index = 0
+            self._run_line_index = 0
         self._update_run_line_ui(0, 0, "")
         self._refresh_progress_text()
+        try:
+            if not self.is_running:
+                self.preview.reset_to_static()
+        except Exception:
+            pass
 
     def _on_run_finished(self, had_error, stopped):
         already_idle = not self.is_running
@@ -1421,6 +1412,18 @@ class MachineTab(tk.Frame):
         self.btn_stop.config(state="disabled")
         self._sync_set_zero_button()
         self._refresh_progress_text()
+        try:
+            if stopped:
+                self.preview.reset_to_static()
+            elif not had_error:
+                wpos = None
+                if self._live_status and self._live_status.get("wpos") is not None:
+                    wpos = self._live_status["wpos"]
+                self.preview.mark_all_done(wpos[:2] if wpos is not None else None)
+            else:
+                self._refresh_live_preview(force=True)
+        except Exception:
+            pass
         # Disconnect / unexpected drop already reported the outcome.
         if already_idle:
             return
@@ -1448,26 +1451,30 @@ class MachineTab(tk.Frame):
             with open(path, "r", encoding="utf-8") as f:
                 content = f.read()
         except Exception as e:
-            self.preview.steps = []
-            self.preview.current_step = 0
+            self.preview.clear()
             self.preview_info.config(text=f"Preview: cannot read {path}")
             self._show_preview_message(f"Cannot read G-code file:\n{path}\n\n{e}")
             self.log(f"Preview error: {e}")
             return
 
-        self.preview.load(content)
+        lines = [ln.strip() for ln in content.splitlines() if ln.strip()]
+        self._preview_message = ""
+        self.preview.load_lines(lines)
 
-        if not self.preview.steps:
+        if not self.preview.segments:
             self._show_preview_message(f"No G0/G1/G2/G3 moves in:\n{path}")
 
         self.preview_info.config(
-            text=f"Preview: {path} ({len(self.preview.steps)} moves)"
+            text=f"Preview: {path} ({len(self.preview.segments)} moves)"
         )
-        self.log(f"Preview loaded: {path} ({len(self.preview.steps)} moves)")
+        self.log(f"Preview loaded: {path} ({len(self.preview.segments)} moves)")
 
     def on_preview_resize(self, event):
-        if self.preview.steps:
-            self.preview.redraw()
+        if getattr(self, "_preview_message", ""):
+            self._redraw_preview_message()
+            return
+        if self.preview.segments:
+            self.preview.rebuild()
         else:
             self._redraw_preview_message()
 
@@ -1477,18 +1484,96 @@ class MachineTab(tk.Frame):
 
     def _redraw_preview_message(self):
         message = getattr(self, "_preview_message", "")
-        canvas = self.preview_canvas
-        canvas.delete("all")
         if message:
-            canvas.create_text(
-                canvas.winfo_width() / 2,
-                canvas.winfo_height() / 2,
-                text=message,
-                fill="red",
-                justify="center"
-            )
+            self.preview.show_message(message)
+
+    def _preview_queued_blocks(self):
+        info = self._live_status or {}
+        queued = info.get("buf_queued")
+        try:
+            return max(0, int(queued))
+        except (TypeError, ValueError):
+            return 0
+
+    def _preview_wpos(self):
+        info = self._live_status or {}
+        wpos = info.get("wpos")
+        if wpos is None:
+            return None
+        try:
+            return (float(wpos[0]), float(wpos[1]))
+        except (TypeError, ValueError, IndexError):
+            return None
+
+    def _cancel_preview_refresh(self):
+        ident = getattr(self, "_preview_update_after_id", None)
+        self._preview_update_after_id = None
+        if ident is None:
+            return
+        try:
+            self.after_cancel(ident)
+        except Exception:
+            pass
+
+    def _refresh_live_preview(self, force=False):
+        """Restyle the canvas from sent line, planner queue, and WPos.
+
+        Throttled to about 10 Hz so a 250 ms status poll does not
+        redraw more often than the head actually moves.
+        """
+        try:
+            if not self.winfo_exists():
+                return
+        except Exception:
+            return
+        now = time.monotonic()
+        min_interval = 0.1
+        if not force and now - self._last_preview_update < min_interval:
+            if self._preview_update_after_id is None:
+                delay_ms = int(max(1, (min_interval - (now - self._last_preview_update)) * 1000))
+                try:
+                    self._preview_update_after_id = self.after(
+                        delay_ms, self._refresh_live_preview_now
+                    )
+                except Exception:
+                    self._preview_update_after_id = None
+            return
+        self._refresh_live_preview_now()
+
+    def _refresh_live_preview_now(self):
+        self._preview_update_after_id = None
+        try:
+            if not self.winfo_exists():
+                return
+        except Exception:
+            return
+        self._last_preview_update = time.monotonic()
+        preview = getattr(self, "preview", None)
+        if preview is None or not getattr(preview, "segments", None):
+            return
+        if not self.is_running:
+            return
+        sent = getattr(self, "_run_accepted_index", 0) or 0
+        queued = self._preview_queued_blocks()
+        wpos = self._preview_wpos()
+        states, head, _idx = classify_run_progress(
+            preview.segments,
+            sent_line=sent,
+            queued=queued,
+            wpos=wpos,
+        )
+        try:
+            preview.set_progress(states, head, running=True)
+        except Exception:
+            pass
 
     # ---------------- JOG ----------------
+
+    def _on_tab_destroy(self, event):
+        if event.widget is not self:
+            return
+        self._cancel_preview_refresh()
+        self._cancel_status_poll()
 
     def bind_jog_keys(self):
         # Bind tren cua so goc (add="+" de khong de binding khac),
