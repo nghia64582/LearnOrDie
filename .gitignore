@@ -58,3 +58,4 @@ __pycache__/
 
 # LaserCtrl generated gcode
 cut_plan.gcode
+Code/Python/LaserCtrl/dsl_library_tool/data/.dsl_kv_cache.json
