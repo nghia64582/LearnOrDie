@@ -1,0 +1,243 @@
+{
+  "schema": "laserctrl.stick_frame",
+  "version": 1,
+  "name": "Sample Warren 90x60",
+  "units": "mm",
+  "frame": {
+    "width": 90.0,
+    "height": 60.0
+  },
+  "stock": {
+    "length": 114.0
+  },
+  "points": [
+    {
+      "id": "P1",
+      "x": 0.0,
+      "y": 0.0,
+      "x_ref": "left",
+      "y_ref": "bottom"
+    },
+    {
+      "id": "P2",
+      "x": 0.0,
+      "y": 0.0,
+      "x_ref": "right",
+      "y_ref": "bottom"
+    },
+    {
+      "id": "P3",
+      "x": 0.0,
+      "y": 0.0,
+      "x_ref": "left",
+      "y_ref": "top"
+    },
+    {
+      "id": "P4",
+      "x": 0.0,
+      "y": 0.0,
+      "x_ref": "right",
+      "y_ref": "top"
+    },
+    {
+      "id": "P5",
+      "x": 14.0,
+      "y": 0.0,
+      "x_ref": "left",
+      "y_ref": "bottom"
+    },
+    {
+      "id": "P6",
+      "x": 38.0,
+      "y": 0.0,
+      "x_ref": "left",
+      "y_ref": "top"
+    },
+    {
+      "id": "P7",
+      "x": 52.0,
+      "y": 0.0,
+      "x_ref": "left",
+      "y_ref": "top"
+    },
+    {
+      "id": "P8",
+      "x": 14.0,
+      "y": 0.0,
+      "x_ref": "right",
+      "y_ref": "bottom"
+    },
+    {
+      "id": "P9",
+      "x": 66.0,
+      "y": 12.0,
+      "x_ref": "left",
+      "y_ref": "bottom"
+    },
+    {
+      "id": "P10",
+      "x": 92.0,
+      "y": 40.0,
+      "x_ref": "left",
+      "y_ref": "bottom"
+    }
+  ],
+  "sticks": [
+    {
+      "id": "S1",
+      "label": "Bottom",
+      "start": "P1",
+      "end": "P2",
+      "layer": 1,
+      "width": 10.0,
+      "cap_radius": 6.0,
+      "holes": [
+        {
+          "id": "H1",
+          "diameter": 3.0,
+          "point": "P1"
+        },
+        {
+          "id": "H2",
+          "diameter": 3.0,
+          "point": "P5"
+        },
+        {
+          "id": "H3",
+          "diameter": 3.0,
+          "point": "P8"
+        },
+        {
+          "id": "H4",
+          "diameter": 3.0,
+          "point": "P2"
+        }
+      ]
+    },
+    {
+      "id": "S2",
+      "label": "Top",
+      "start": "P3",
+      "end": "P4",
+      "layer": 1,
+      "width": 10.0,
+      "cap_radius": 6.0,
+      "holes": [
+        {
+          "id": "H5",
+          "diameter": 3.0,
+          "point": "P3"
+        },
+        {
+          "id": "H6",
+          "diameter": 3.0,
+          "point": "P6"
+        },
+        {
+          "id": "H7",
+          "diameter": 3.0,
+          "point": "P7"
+        },
+        {
+          "id": "H8",
+          "diameter": 3.0,
+          "point": "P4"
+        }
+      ]
+    },
+    {
+      "id": "S3",
+      "label": "Left",
+      "start": "P1",
+      "end": "P3",
+      "layer": 2,
+      "width": 10.0,
+      "cap_radius": 6.0,
+      "holes": [
+        {
+          "id": "H9",
+          "diameter": 3.0,
+          "point": "P1"
+        },
+        {
+          "id": "H10",
+          "diameter": 3.0,
+          "point": "P3"
+        }
+      ]
+    },
+    {
+      "id": "S4",
+      "label": "Right",
+      "start": "P2",
+      "end": "P4",
+      "layer": 2,
+      "width": 10.0,
+      "cap_radius": 6.0,
+      "holes": [
+        {
+          "id": "H11",
+          "diameter": 3.0,
+          "point": "P2"
+        },
+        {
+          "id": "H12",
+          "diameter": 3.0,
+          "point": "P4"
+        }
+      ]
+    },
+    {
+      "id": "S5",
+      "label": "Diag A",
+      "start": "P5",
+      "end": "P6",
+      "layer": 2,
+      "width": 10.0,
+      "cap_radius": 6.0,
+      "holes": [
+        {
+          "id": "H13",
+          "diameter": 3.0,
+          "point": "P5"
+        },
+        {
+          "id": "H14",
+          "diameter": 3.0,
+          "point": "P6"
+        }
+      ]
+    },
+    {
+      "id": "S6",
+      "label": "Diag B",
+      "start": "P7",
+      "end": "P8",
+      "layer": 3,
+      "width": 10.0,
+      "cap_radius": 6.0,
+      "holes": [
+        {
+          "id": "H15",
+          "diameter": 3.0,
+          "point": "P7"
+        },
+        {
+          "id": "H16",
+          "diameter": 3.0,
+          "point": "P8"
+        }
+      ]
+    },
+    {
+      "id": "S7",
+      "label": "Brace",
+      "start": "P9",
+      "end": "P10",
+      "layer": 2,
+      "width": 10.0,
+      "cap_radius": 6.0,
+      "holes": []
+    }
+  ]
+}

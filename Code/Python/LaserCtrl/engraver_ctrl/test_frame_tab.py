@@ -1,0 +1,224 @@
+"""Tk tests for the Truss tab (manual stick frame designer).
+
+Run from LaserCtrl root (needs a display, e.g. xvfb-run):
+  python -m unittest engraver_ctrl.test_frame_tab
+"""
+
+from __future__ import annotations
+
+import os
+import tempfile
+import unittest
+from unittest import mock
+
+
+class FrameTabTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import tkinter as tk
+        try:
+            cls.root = tk.Tk()
+            cls.root.geometry("1280x760")
+        except tk.TclError as e:
+            raise unittest.SkipTest(f"Tk not available: {e}")
+
+    @classmethod
+    def tearDownClass(cls):
+        try:
+            cls.root.destroy()
+        except Exception:
+            pass
+
+    def make_tab(self, host=None):
+        from engraver_ctrl.tab_truss import TrussTab
+
+        class Host:
+            font = None
+            small_parts_tab = None
+            show_engraver_tab = None
+
+        tab = TrussTab(self.root, host or Host())
+        tab.pack(fill="both", expand=True)
+        self.root.update()
+        self.addCleanup(tab.destroy)
+        return tab
+
+    def test_draw_points_stick_holes_undo_redo(self):
+        tab = self.make_tab()
+        d = tab.design
+        tab.tool_var.set("point")
+        tab._on_tool_change()
+        pid = tab.click_point(10.3, 20.6)
+        self.assertEqual(d.point_xy(pid), (10, 21))
+        # snapping to the right/top edge anchors the point to it
+        tol = tab._tol() / 2
+        pid2 = tab.click_point(300 - tol, 60 - tol)
+        self.assertEqual((d.points[pid2].x_ref, d.points[pid2].y_ref), ("right", "top"))
+        self.assertEqual(tab.click_point(10.2, 20.9), pid)   # existing point reused
+        tab.tool_var.set("stick")
+        tab.new_layer_var.set("2")
+        tab.end_holes_var.set(True)
+        self.assertIsNone(tab.click_stick(10, 21))
+        sid = tab.click_stick(80, 21)
+        self.assertEqual(d.sticks[sid].layer, 2)
+        self.assertEqual(len(d.sticks[sid].holes), 2)
+        self.assertEqual(len(d.points), 3)
+        tab.tool_var.set("hole")
+        hid = tab.click_hole(45.4, 21.2)
+        h = d.get_hole(sid, hid)
+        self.assertEqual((h.offset, h.point), (35, None))
+        n_undo = len(tab._undo)
+        tab.undo()
+        self.assertEqual(len(tab.design.sticks[sid].holes), 2)
+        tab.redo()
+        self.assertEqual(len(tab.design.sticks[sid].holes), 3)
+        self.assertEqual(len(tab._undo), n_undo)
+        tab.delete(("stick", sid))
+        self.assertEqual(tab.design.sticks, {})
+        tab.undo()
+        self.assertIn(sid, tab.design.sticks)
+
+    def test_hole_snaps_to_other_stick_hole_and_makes_pin(self):
+        tab = self.make_tab()
+        d = tab.design
+        a = d.add_stick(d.add_point(0, 30), d.add_point(80, 30), 1)
+        b = d.add_stick(d.add_point(40, 0), d.add_point(40, 60), 2)
+        d.add_hole(a, offset=40)
+        tab.refresh()
+        tab.tool_var.set("hole")
+        tab.layer_vis[1].set(False)          # click lands on b (layer 1 hidden)
+        hid = tab.click_hole(40.5, 30.4)
+        tab.layer_vis[1].set(True)
+        h = d.get_hole(b, hid)
+        self.assertIsNotNone(h.point)
+        self.assertEqual(d.sticks[a].holes[0].point, h.point)
+        pins = [p for p in d.pins() if len(p.sticks) == 2]
+        self.assertEqual(len(pins), 1)
+        self.assertNotIn("hole_blocked", [i.code for i in tab.issues])
+
+    def test_select_drag_and_properties(self):
+        tab = self.make_tab()
+        from engraver_ctrl.frame_core import sample_design
+        tab.set_design(sample_design())
+        d = tab.design
+        tab.tool_var.set("select")
+        tab.click_select(14, 0)                       # bottom diagonal point
+        self.assertEqual(tab.selection, ("point", "P5"))
+        tab.drag_to(18.2, 0.3)
+        tab._on_release(None)
+        self.assertEqual(d.point_xy("P5"), (18, 0))
+        tab.undo()
+        self.assertEqual(tab.design.point_xy("P5"), (14, 0))
+        # stick properties: change layer + label
+        tab.select(("stick", "S7"))
+        f = tab.prop_fields
+        f["layer"].var.set("1")
+        f["label"].delete(0, "end")
+        f["label"].insert(0, "Brace1")
+        tab.apply_props()
+        self.assertEqual(tab.design.sticks["S7"].layer, 1)
+        self.assertEqual(tab.design.sticks["S7"].label, "Brace1")
+        self.assertNotIn("collision", [i.code for i in tab.issues])
+        # point properties: exact coordinates and edge reference
+        tab.select(("point", "P1"))
+        tab.prop_fields["x"].delete(0, "end")
+        tab.prop_fields["x"].insert(0, "abc")
+        with mock.patch("engraver_ctrl.tab_truss.messagebox.showerror") as err:
+            tab.apply_props()
+            err.assert_called_once()
+        tab.select(("hole", "S1", "H2"))
+        self.assertEqual(tab.prop_fields["mode"].var.get(), "point")
+        tab.prop_fields["mode"].var.set("offset")
+        tab.prop_fields["offset"].delete(0, "end")
+        tab.prop_fields["offset"].insert(0, "20")
+        tab.apply_props()
+        h = tab.design.get_hole("S1", "H2")
+        self.assertEqual((h.offset, h.point), (20, None))
+
+    def test_issue_click_highlights_and_frame_resize(self):
+        tab = self.make_tab()
+        tab.on_sample()
+        codes = [i.code for i in tab.issues]
+        self.assertIn("collision", codes)
+        idx = codes.index("collision")
+        tab.issue_list.selection_set(idx)
+        tab._on_issue_select()
+        self.assertEqual(sorted(r[1] for r in tab.highlight), ["S4", "S7"])
+        self.assertTrue(tab.canvas.find_withtag("stick:S7"))
+        tab.layer_vis[2].set(False)
+        tab.redraw()
+        self.assertFalse(tab.canvas.find_withtag("stick:S7"))
+        tab.layer_vis[2].set(True)
+        tab.e_width.delete(0, "end")
+        tab.e_width.insert(0, "100")
+        tab.on_frame_apply()
+        self.assertEqual(tab.design.width, 100)
+        self.assertEqual(tab.design.point_xy("P2"), (100, 0))   # right-anchored corner
+        self.assertIn("too_long", [i.code for i in tab.issues])  # chords now 112
+
+    def test_save_load_new(self):
+        tab = self.make_tab()
+        tab.on_sample()
+        before = tab.design.to_dict()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "x.json")
+            self.assertTrue(tab.on_save(path=path))
+            with mock.patch("engraver_ctrl.tab_truss.messagebox.askyesno", return_value=True):
+                tab.on_new()
+            self.assertEqual(tab.design.sticks, {})
+            self.assertTrue(tab.on_load(path))
+            self.assertEqual(tab.design.to_dict(), before)
+            bad = os.path.join(tmp, "bad.json")
+            with open(bad, "w") as f:
+                f.write('{"version": 99}')
+            with mock.patch("engraver_ctrl.tab_truss.messagebox.showerror") as err:
+                self.assertFalse(tab.on_load(bad))
+                err.assert_called_once()
+            with mock.patch("engraver_ctrl.tab_truss.filedialog.asksaveasfilename",
+                            return_value=os.path.join(tmp, "y.json")):
+                self.assertTrue(tab.on_save(ask=True))
+            self.assertTrue(os.path.exists(os.path.join(tmp, "y.json")))
+
+    def test_send_to_small_parts(self):
+        from engraver_ctrl.frame_core import sample_design
+        from engraver_ctrl.tab_small_parts import SmallPartsTab
+        shown = []
+
+        class Host:
+            font = None
+            small_parts_tab = None
+
+            def show_engraver_tab(self, title):
+                shown.append(title)
+
+        host = Host()
+        small = SmallPartsTab(self.root, host)
+        self.addCleanup(small.destroy)
+        host.small_parts_tab = small
+        tab = self.make_tab(host)
+        tab.on_sample()
+        with mock.patch("engraver_ctrl.tab_truss.messagebox.showerror") as err:
+            tab.on_send()                    # collision error blocks sending
+            err.assert_called_once()
+        tab.set_design(sample_design(with_collision=False))
+        tab.on_send()
+        self.assertEqual(shown, ["Small parts"])
+        parts = small.get_parts() if hasattr(small, "get_parts") else None
+        if parts is not None:
+            self.assertEqual(len(parts), 6)
+
+    def test_delete_tool_and_help(self):
+        tab = self.make_tab()
+        tab.on_sample()
+        tab.tool_var.set("delete")
+        sel = tab.click_delete(45, 0.2)       # body of the bottom chord
+        self.assertEqual(sel, ("stick", "S1"))
+        self.assertNotIn("S1", tab.design.sticks)
+        win = tab.show_help()
+        self.assertEqual(win.title(), "Truss Help")
+        win.event_generate("<Escape>")
+        self.root.update()
+
+
+if __name__ == "__main__":
+    unittest.main()
