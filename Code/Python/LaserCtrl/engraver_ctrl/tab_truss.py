@@ -23,6 +23,7 @@ from engraver_ctrl.frame_core import (
     FrameDesign,
     Issue,
     default_origin,
+    limit_move,
     origins_for,
     point_in_convex,
     project_to_perimeter,
@@ -33,6 +34,7 @@ LAYER_FILL = {1: "#cfe0f5", 2: "#ffd8a8", 3: "#c8ecc8"}
 LAYER_EDGE = {1: "#4a7fb5", 2: "#c27a2c", 3: "#4f9a4f"}
 SELECT_COLOR = "#d01818"
 HILITE_COLOR = "#ff8c00"
+BLOCK_FILL = "#f4a3a3"   # stick that just stopped a drag
 POINT_COLOR = "#1f3f8f"
 PIN_COLOR = "#7a1028"
 GRID_MINOR = "#f0f0f0"
@@ -44,7 +46,7 @@ UNDO_LIMIT = 200
 TOOLS = (("select", "Select"), ("point", "Point"), ("stick", "Stick"),
          ("hole", "Hole"), ("delete", "Delete"))
 TOOL_HINTS = {
-    "select": "Click to select; drag a point along the frame edge, or drag a stick or hole. Right-drag pans, wheel zooms.",
+    "select": "Click to select; drag a point along the frame edge, or drag a stick or hole. Same-layer sticks stop at contact. Right-drag pans, wheel zooms.",
     "point": "Click the frame edge to add a point (snaps to the nearest edge and the 1 mm grid).",
     "stick": "Click the start point, then the end point — both must be on the frame edge (Esc cancels).",
     "hole": "Click on a stick to drill a hole (snaps to edge points and other holes).",
@@ -82,6 +84,11 @@ Sticks
   (R 6 on a 10 mm stick), so the cut length is axis + 12 mm and
   must be at most 104 mm (stock 114 minus both factory caps).
   Layers 1-3: sticks that cross must be on different layers.
+  Dragging: sticks on the same layer cannot pass through each
+    other. A dragged stick stops flush against the other (the
+    blocker flashes red). Sticks already overlapping when the
+    drag starts (e.g. sharing an end point) are not blocked;
+    other layers pass freely.
 
 Checks
   Errors: too long, hole outside the stick, holes overlapping,
@@ -109,6 +116,8 @@ class TrussTab(tk.Frame):
         self._redo: List[dict] = []
         self._pending: Optional[Tuple[float, float, Optional[str]]] = None
         self._drag = None
+        self._blocked_ids: set = set()
+        self._blocked_job = None
         self._pan = None
         self._scale = 2.0
         self._ox = 40.0
@@ -427,9 +436,12 @@ class TrussTab(tk.Frame):
                 outline, width = LAYER_EDGE[layer], 1
                 if s.id in hl_sticks:
                     outline, width = HILITE_COLOR, 3
+                fill = LAYER_FILL[layer]
+                if s.id in self._blocked_ids:
+                    fill, outline, width = BLOCK_FILL, SELECT_COLOR, 4
                 if sel and sel[0] == "stick" and sel[1] == s.id:
                     outline, width = SELECT_COLOR, 3
-                c.create_polygon(*pts, fill=LAYER_FILL[layer], outline=outline, width=width,
+                c.create_polygon(*pts, fill=fill, outline=outline, width=width,
                                  tags=("stick", f"stick:{s.id}"))
         if self.labels_var.get():
             for s in visible:
@@ -593,14 +605,15 @@ class TrussTab(tk.Frame):
         self.drag_to(wx, wy)
 
     def _on_release(self, _e):
-        if self._drag and self._drag.get("moved"):
-            self._undo.append(self._drag["before"])
-            if len(self._undo) > UNDO_LIMIT:
-                self._undo.pop(0)
-            self._redo.clear()
-            self._drag = None
-            self.refresh()
+        dr = self._drag
         self._drag = None
+        if dr and dr.get("moved"):
+            if self.design.to_dict() != dr["before"]:   # one undo step per drag
+                self._undo.append(dr["before"])
+                if len(self._undo) > UNDO_LIMIT:
+                    self._undo.pop(0)
+                self._redo.clear()
+            self.refresh()
 
     # ---- tool actions (also used by tests) --------------------------------
     def select(self, sel):
@@ -615,7 +628,9 @@ class TrussTab(tk.Frame):
         d = self.design
         if not sel:
             return
-        drag = {"sel": sel, "start": (wx, wy), "before": d.to_dict(), "moved": False}
+        drag = {"sel": sel, "start": (wx, wy), "before": d.to_dict(), "moved": False,
+                # pairs already overlapping now never block this drag
+                "ignore": d.overlapping_pairs()}
         if sel[0] == "point":
             drag["orig"] = {sel[1]: d.point_xy(sel[1])}
         elif sel[0] == "stick":
@@ -626,30 +641,60 @@ class TrussTab(tk.Frame):
             if h.point is not None:
                 drag["sel"] = ("point", h.point)
                 drag["orig"] = {h.point: d.point_xy(h.point)}
+            elif h.link is not None:
+                return      # a linked pin follows its target hole: not draggable
         self._drag = drag
 
     def drag_to(self, wx, wy):
         d = self.design
         dr = self._drag
         sel = dr["sel"]
+        target = None
         if sel[0] == "point":
             pid = sel[1]
-            x, y, other, _, _ = self.snap(wx, wy, exclude=pid)
-            if (x, y) == d.point_xy(pid):
-                return
-            d.set_point_xy(pid, x, y, snap=EDGE_SNAP)
+            x, y, _, _, _ = self.snap(wx, wy, exclude=pid)
+            e, t, _, _ = project_to_perimeter(d.width, d.height, x, y, snap=EDGE_SNAP)
+            target = {pid: (e, t)}
         elif sel[0] == "stick":
             dx = round(wx - dr["start"][0])
             dy = round(wy - dr["start"][1])
+            target = {}
             for pid, (ox, oy) in dr["orig"].items():
-                d.set_point_xy(pid, ox + dx, oy + dy, snap=EDGE_SNAP)
+                e, t, _, _ = project_to_perimeter(d.width, d.height, ox + dx, oy + dy, snap=EDGE_SNAP)
+                target[pid] = (e, t)
         elif sel[0] == "hole":
+            # offset holes slide along their stick (no stick moves, nothing to block)
             sid, hid = sel[1], sel[2]
             a, _, u, L = d.axis(sid)
             t = (wx - a[0]) * u[0] + (wy - a[1]) * u[1]
             d.get_hole(sid, hid).offset = round(max(0.0, min(L, t)) * 2) / 2
+        if target is not None:
+            # Same-layer sticks may not pass through each other: stop flush.
+            res = limit_move(d, target, dr.get("ignore", frozenset()))
+            d.apply_positions(res.positions)
+            if res.blocked:
+                self._flash_blockers(res.blockers)
         dr["moved"] = True
         self.redraw()
+
+    def _flash_blockers(self, ids, ms: int = 700):
+        """Tint the sticks that stopped a drag, briefly."""
+        self._blocked_ids = set(ids)
+        if self._blocked_job is not None:
+            try:
+                self.after_cancel(self._blocked_job)
+            except (tk.TclError, ValueError):
+                pass
+
+        def clear():
+            self._blocked_job = None
+            self._blocked_ids = set()
+            try:
+                self.redraw()
+            except tk.TclError:
+                pass
+
+        self._blocked_job = self.after(ms, clear)
 
     def click_point(self, wx, wy):
         x, y, pid, edge, origin = self.snap(wx, wy)

@@ -264,6 +264,74 @@ class FrameTabTests(unittest.TestCase):
         self.assertIn("projected_point", [i.code for i in tab.issues])
 
 
+    def test_drag_stops_flush_against_same_layer_stick(self):
+        from engraver_ctrl.frame_core import FrameDesign
+        tab = self.make_tab()
+        tab.set_design(FrameDesign(200, 100))
+        d = tab.design
+        p = d.add_point(60, 0)
+        q = d.add_point(60, 100)
+        sx = d.add_stick(p, q, 1)
+        sy = d.add_stick(d.add_point(150, 0), d.add_point(150, 100), 1)
+        tab.refresh()
+        tab.tool_var.set("select")
+        # drag the whole stick X to the right, well past stick Y
+        tab.click_select(60, 50)
+        self.assertEqual(tab.selection, ("stick", sx))
+        n_undo = len(tab._undo)
+        tab.drag_to(100, 50)
+        self.assertAlmostEqual(d.point_xy(p)[0], 100, delta=0.1)
+        tab.drag_to(190, 50)
+        self.assertAlmostEqual(d.point_xy(p)[0], 140, delta=0.1)   # flush, 10 mm wide
+        self.assertEqual(tab._blocked_ids, {sy})                   # blocker is tinted
+        tab.drag_to(195, 50)                                       # stays put while pushing
+        self.assertAlmostEqual(d.point_xy(p)[0], 140, delta=0.1)
+        tab.drag_to(120, 50)                                       # and can move back
+        self.assertAlmostEqual(d.point_xy(p)[0], 120, delta=0.1)
+        tab._on_release(None)
+        self.assertEqual(len(tab._undo), n_undo + 1)               # one snapshot per drag
+        self.assertEqual([i.code for i in tab.issues if i.code == "collision"], [])
+        tab.undo()
+        self.assertEqual(tab.design.point_xy(p), (60, 0))
+        tab._blocked_ids = set()
+
+    def test_drag_point_blocked_and_other_layer_passes(self):
+        from engraver_ctrl.frame_core import FrameDesign
+        tab = self.make_tab()
+        tab.set_design(FrameDesign(200, 100))
+        d = tab.design
+        p = d.add_point(60, 0)
+        d.add_stick(p, d.add_point(60, 100), 1)
+        sy = d.add_stick(d.add_point(150, 0), d.add_point(150, 100), 1)
+        tab.refresh()
+        tab.click_select(60, 0)
+        self.assertEqual(tab.selection, ("point", p))
+        tab.drag_to(195, 0)
+        x = d.point_xy(p)[0]
+        self.assertTrue(60 < x < 150)
+        self.assertEqual(tab._blocked_ids, {sy})
+        tab._on_release(None)
+        d.sticks[sy].layer = 2
+        tab.refresh()
+        tab.click_select(x, 0)
+        tab.drag_to(195, 0)
+        self.assertAlmostEqual(d.point_xy(p)[0], 195, delta=0.1)   # other layer: passes
+        tab._on_release(None)
+        tab._blocked_ids = set()
+
+    def test_pre_existing_overlap_not_frozen_in_tab(self):
+        tab = self.make_tab()
+        tab.on_sample()                       # Brace overlaps the Right stick on L2
+        d = tab.design
+        s7 = d.sticks["S7"]
+        tab.click_select(80, 38)              # on the brace, away from other sticks
+        self.assertEqual(tab.selection, ("stick", "S7"))
+        before = d.point_state(s7.start)
+        tab.drag_to(75, 38)
+        self.assertNotEqual(d.point_state(s7.start), before)
+        self.assertEqual(tab._blocked_ids, set())
+        tab._on_release(None)
+
 
 if __name__ == "__main__":
     unittest.main()

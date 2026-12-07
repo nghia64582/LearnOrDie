@@ -599,6 +599,32 @@ class FrameDesign:
         for p in self.points.values():
             p.offset = max(0.0, min(self.edge_length(p.edge), p.offset))
 
+    # ---- perimeter positions (used by drag limiting) -------------------
+    def point_state(self, pid: str) -> Tuple[str, float]:
+        """(edge, t from the start of the edge) of a point."""
+        return self.points[pid].edge, self.point_t(pid)
+
+    def apply_positions(self, positions: Dict[str, Tuple[str, float]]) -> None:
+        """Set several points at once from (edge, t) pairs; origins are kept
+        when a point stays on its edge."""
+        for pid, (edge, t) in positions.items():
+            self._assign_point(pid, edge, t, keep_origin=True)
+
+    def overlapping_pairs(self, sticks: Optional[Sequence[str]] = None) -> frozenset:
+        """Same-layer stick pairs that overlap now (collision depth)."""
+        ids = [s for s in (sticks if sticks is not None else self.sticks) if s in self.sticks]
+        polys = {sid: self.stick_polygon(sid) for sid in self.sticks}
+        out = set()
+        for a in ids:
+            for b in self.sticks:
+                if a == b or self.sticks[a].layer != self.sticks[b].layer:
+                    continue
+                if not _bbox_near(polys[a], polys[b], 0.0):
+                    continue
+                if convex_overlap_depth(polys[a], polys[b]) > COLLISION_DEPTH:
+                    out.add(tuple(sorted((a, b))))
+        return frozenset(out)
+
     # ---- pins ---------------------------------------------------------
     def pins(self) -> List[Pin]:
         out: List[Pin] = []
@@ -1002,6 +1028,158 @@ def _circle_hits_poly(c: Vec, r: float, poly: Sequence[Vec]) -> bool:
         return True
     n = len(poly)
     return any(_seg_point_dist(c, poly[i], poly[(i + 1) % n]) < r for i in range(n))
+
+
+# ---------------------------------------------------------------------------
+# Drag limiting: same-layer sticks cannot pass through each other
+# ---------------------------------------------------------------------------
+
+DRAG_STEP = 1.0         # mm of point travel between collision samples
+DRAG_PRECISION = 0.05   # mm: stop position accuracy
+
+
+@dataclass
+class MoveResult:
+    positions: Dict[str, Tuple[str, float]]   # pid -> (edge, t) to apply
+    blocked: bool = False
+    blockers: List[str] = field(default_factory=list)   # sticks that stopped it
+    fraction: float = 1.0                     # share of the requested move done
+
+
+def perimeter_param(width: float, height: float, edge: str, t: float) -> float:
+    """Arc length around the frame (bottom L->R, right B->T, top R->L, left T->B)."""
+    W, H = float(width), float(height)
+    if edge == "bottom":
+        return t
+    if edge == "right":
+        return W + t
+    if edge == "top":
+        return W + H + (W - t)
+    return 2 * W + H + (H - t)
+
+
+def perimeter_from_param(width: float, height: float, s: float) -> Tuple[str, float]:
+    W, H = float(width), float(height)
+    P = 2 * (W + H)
+    s = s % P
+    if s < W:
+        return "bottom", s
+    if s < W + H:
+        return "right", s - W
+    if s < 2 * W + H:
+        return "top", W - (s - W - H)
+    return "left", H - (s - 2 * W - H)
+
+
+def _path_delta(P: float, s0: float, s1: float) -> float:
+    """Signed shortest way round the perimeter from s0 to s1."""
+    return ((s1 - s0 + P / 2.0) % P) - P / 2.0
+
+
+def _stick_hits(design: "FrameDesign", moved_sticks: Sequence[str], ignore) -> List[Tuple[str, str]]:
+    """Same-layer overlapping pairs that involve a moved stick, minus `ignore`."""
+    polys: Dict[str, List[Vec]] = {}
+
+    def poly(sid):
+        if sid not in polys:
+            polys[sid] = design.stick_polygon(sid)
+        return polys[sid]
+
+    hits = []
+    seen = set()
+    for a in moved_sticks:
+        for b in design.sticks:
+            if a == b or design.sticks[a].layer != design.sticks[b].layer:
+                continue
+            key = tuple(sorted((a, b)))
+            if key in seen or key in ignore:
+                continue
+            seen.add(key)
+            if _bbox_near(poly(a), poly(b), 0.0) and \
+                    convex_overlap_depth(poly(a), poly(b)) > COLLISION_DEPTH:
+                hits.append((a, b))
+    return hits
+
+
+def limit_move(design: "FrameDesign", target: Dict[str, Tuple[str, float]],
+               ignore_pairs=frozenset(), step: float = DRAG_STEP,
+               precision: float = DRAG_PRECISION) -> MoveResult:
+    """Move points from where they are now towards ``target`` without letting
+    two same-layer sticks pass through each other.
+
+    ``target`` maps point id -> (edge, t from the edge start). Each point
+    travels the shortest way round the frame perimeter (so it can turn
+    corners); all points move together by one fraction of their own path.
+    The path is sampled every ``step`` mm, and at the first overlap the
+    exact stop is found by bisection to ``precision`` mm, so a stick stops
+    flush against the other one.
+
+    * Pairs listed in ``ignore_pairs`` (use ``design.overlapping_pairs()`` at
+      the start of a drag) are never blocking: sticks that already overlap
+      (legacy designs, shared end points) stay free to move in any direction.
+    * Different layers never block. Clearance < 1 mm is only a validation
+      warning and does not block.
+    The design is left unchanged; apply ``result.positions`` yourself.
+    """
+    W, H = design.width, design.height
+    P = 2.0 * (W + H)
+    cur = {pid: design.point_state(pid) for pid in target}
+    s0 = {pid: perimeter_param(W, H, *cur[pid]) for pid in target}
+    delta = {pid: _path_delta(P, s0[pid], perimeter_param(W, H, *target[pid])) for pid in target}
+    travel = max((abs(v) for v in delta.values()), default=0.0)
+    full = {pid: target[pid] for pid in target}
+    if travel < 1e-9:
+        return MoveResult(dict(full), False, [], 1.0)
+    moved = [sid for sid, st in design.sticks.items()
+             if st.start in target or st.end in target]
+    ignore = frozenset(tuple(sorted(p)) for p in ignore_pairs)
+
+    def at(f: float) -> Dict[str, Tuple[str, float]]:
+        if f >= 1.0:
+            return dict(full)
+        if f <= 0.0:
+            return dict(cur)
+        return {pid: perimeter_from_param(W, H, s0[pid] + f * delta[pid]) for pid in target}
+
+    saved = {pid: (design.points[pid].edge, design.points[pid].offset, design.points[pid].origin)
+             for pid in target}
+
+    def hits_at(f: float):
+        design.apply_positions(at(f))
+        return _stick_hits(design, moved, ignore)
+
+    try:
+        n = max(1, min(2000, int(math.ceil(travel / max(step, 1e-3)))))
+        good, bad, bad_hits = 0.0, None, []
+        for k in range(1, n + 1):
+            f = k / n
+            h = hits_at(f)
+            if h:
+                bad, bad_hits = f, h
+                break
+            good = f
+        if bad is None:
+            return MoveResult(dict(full), False, [], 1.0)
+        lo, hi = good, bad
+        while (hi - lo) * travel > precision:
+            mid = (lo + hi) / 2.0
+            h = hits_at(mid)
+            if h:
+                hi, bad_hits = mid, h
+            else:
+                lo = mid
+        blockers = []
+        for a, b in bad_hits:
+            for sid in (a, b):
+                if sid not in moved and sid not in blockers:
+                    blockers.append(sid)
+        if not blockers:
+            blockers = [sid for pair in bad_hits for sid in pair if sid not in blockers]
+        return MoveResult(at(lo), True, blockers, lo)
+    finally:
+        for pid, (edge, off, origin) in saved.items():
+            pt = design.points[pid]
+            pt.edge, pt.offset, pt.origin = edge, off, origin
 
 
 # ---------------------------------------------------------------------------

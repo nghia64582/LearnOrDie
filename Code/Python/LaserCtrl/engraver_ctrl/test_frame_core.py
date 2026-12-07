@@ -19,7 +19,10 @@ from engraver_ctrl.frame_core import (
     FrameDesign,
     convex_distance,
     convex_overlap_depth,
+    limit_move,
     matrix_rank,
+    perimeter_from_param,
+    perimeter_param,
     point_in_convex,
     project_to_perimeter,
     sample_design,
@@ -365,6 +368,141 @@ class EdgePointTests(unittest.TestCase):
         self.assertEqual(d2.to_dict()["version"], SCHEMA_VERSION)
         self.assertEqual(d2.load_warnings, [])
         self.assertEqual(d2.point_xy("P3"), (76, 0))
+
+
+class DragLimitTests(unittest.TestCase):
+    """limit_move: same-layer sticks stop flush instead of passing through."""
+
+    def setUp(self):
+        self.d = FrameDesign(200, 100)
+        d = self.d
+        self.p = d.add_point(60, 0)                      # X: vertical at x=60
+        self.q = d.add_point(60, 100)
+        self.x = d.add_stick(self.p, self.q, 1)
+        a = d.add_point(150, 0)                          # Y: vertical at x=150
+        b = d.add_point(150, 100)
+        self.y = d.add_stick(a, b, 1)
+
+    def collisions(self):
+        return [i for i in self.d.validate() if i.code == "collision"]
+
+    def test_perimeter_param_round_trip(self):
+        for edge, t in (("bottom", 30), ("right", 20), ("top", 55), ("left", 70)):
+            s = perimeter_param(200, 100, edge, t)
+            e2, t2 = perimeter_from_param(200, 100, s)
+            self.assertEqual(e2, edge)
+            self.assertAlmostEqual(t2, t)
+
+    def test_free_move_is_unchanged(self):
+        d = self.d
+        before = d.to_dict()
+        r = limit_move(d, {self.p: ("bottom", 40.0)}, d.overlapping_pairs())
+        self.assertFalse(r.blocked)
+        self.assertEqual(r.positions, {self.p: ("bottom", 40.0)})
+        self.assertEqual(d.to_dict(), before)          # design is not modified
+
+    def test_point_drag_stops_at_contact(self):
+        d = self.d
+        r = limit_move(d, {self.p: ("bottom", 190.0)}, d.overlapping_pairs())
+        self.assertTrue(r.blocked)
+        self.assertEqual(r.blockers, [self.y])
+        self.assertLess(r.fraction, 1.0)
+        d.apply_positions(r.positions)
+        edge, t = d.point_state(self.p)
+        self.assertEqual(edge, "bottom")
+        self.assertGreater(t, 60)
+        self.assertLess(t, 150)
+        self.assertEqual(self.collisions(), [])
+        # flush: 0.3 mm further would collide (precision is 0.05 mm)
+        d.apply_positions({self.p: ("bottom", t + 0.3)})
+        self.assertEqual(len(self.collisions()), 1)
+
+    def test_stick_drag_stops_at_contact(self):
+        d = self.d
+        r = limit_move(d, {self.p: ("bottom", 170.0), self.q: ("top", 170.0)},
+                       d.overlapping_pairs())
+        self.assertTrue(r.blocked)
+        d.apply_positions(r.positions)
+        # parallel sticks, width 10: they stop 10 mm apart (x = 140)
+        self.assertAlmostEqual(d.point_xy(self.p)[0], 140.0, delta=0.06)
+        self.assertAlmostEqual(d.point_xy(self.q)[0], 140.0, delta=0.06)
+        self.assertEqual(self.collisions(), [])
+        # dragging back the other way is free
+        r2 = limit_move(d, {self.p: ("bottom", 20.0), self.q: ("top", 20.0)})
+        self.assertFalse(r2.blocked)
+
+    def test_big_jump_does_not_tunnel(self):
+        d = self.d
+        # one huge step from x=60 to x=199 would jump over stick Y
+        r = limit_move(d, {self.p: ("bottom", 199.0), self.q: ("top", 199.0)})
+        self.assertTrue(r.blocked)
+        d.apply_positions(r.positions)
+        self.assertLess(d.point_xy(self.p)[0], 150)
+
+    def test_other_layer_passes_freely(self):
+        d = self.d
+        d.sticks[self.y].layer = 2
+        r = limit_move(d, {self.p: ("bottom", 190.0), self.q: ("top", 190.0)},
+                       d.overlapping_pairs())
+        self.assertFalse(r.blocked)
+        self.assertEqual(r.fraction, 1.0)
+        self.assertEqual(r.positions[self.p], ("bottom", 190.0))
+
+    def test_clearance_is_only_a_warning(self):
+        d = self.d
+        # stop 10.5 mm from Y (0.5 mm clearance) is allowed and only warns
+        r = limit_move(d, {self.p: ("bottom", 139.5), self.q: ("top", 139.5)})
+        self.assertFalse(r.blocked)
+        d.apply_positions(r.positions)
+        self.assertIn("clearance", codes(d))
+        self.assertNotIn("collision", codes(d))
+
+    def test_pre_existing_overlap_is_not_frozen(self):
+        d = sample_design()                     # S4 (Right) and S7 (Brace) overlap on L2
+        self.assertEqual(d.overlapping_pairs(), frozenset({("S4", "S7")}))
+        s7 = d.sticks["S7"]
+        t0 = d.point_state(s7.start)
+        # slide the brace's top end along the top edge, across the overlap
+        r = limit_move(d, {s7.start: ("top", 62.0), s7.end: ("right", 30.0)},
+                       d.overlapping_pairs())
+        self.assertFalse(r.blocked)
+        d.apply_positions(r.positions)
+        self.assertNotEqual(d.point_state(s7.start), t0)
+        # Not ignoring the pair would have blocked at the very start
+        d2 = sample_design()
+        s7b = d2.sticks["S7"]
+        r2 = limit_move(d2, {s7b.start: ("top", 62.0), s7b.end: ("right", 30.0)})
+        self.assertTrue(r2.blocked)
+
+    def test_shared_end_point_same_layer_moves(self):
+        d = FrameDesign(200, 100)
+        a = d.add_point(0, 0)
+        b = d.add_point(100, 0)
+        c = d.add_point(200, 100)
+        d.add_stick(a, b, 1)
+        d.add_stick(a, c, 1)       # share point a, same layer: overlap at start
+        self.assertEqual(len(d.overlapping_pairs()), 1)
+        r = limit_move(d, {a: ("left", 40.0)}, d.overlapping_pairs())
+        self.assertFalse(r.blocked)
+
+    def test_path_turns_corners_and_still_blocks(self):
+        d = FrameDesign(100, 100)
+        m = d.add_point(50, 0)
+        n = d.add_point(0, 50)
+        d.add_stick(m, n, 1)                       # diagonal
+        # free: m slides along the bottom, round the corner and up the right edge
+        r = limit_move(d, {m: ("right", 40.0)}, d.overlapping_pairs())
+        self.assertFalse(r.blocked)
+        self.assertEqual(r.positions[m], ("right", 40.0))
+        # a stick in the top-right corner stops it on the right edge
+        d.add_stick(d.add_point(100, 70), d.add_point(70, 100), 1)
+        r = limit_move(d, {m: ("right", 90.0)}, d.overlapping_pairs())
+        self.assertTrue(r.blocked)
+        d.apply_positions(r.positions)
+        edge, t = d.point_state(m)
+        self.assertEqual(edge, "right")                       # turned the corner first
+        self.assertTrue(40 < t < 70)
+        self.assertEqual([i for i in d.validate() if i.code == "collision"], [])
 
 
 class HoleLinkTests(unittest.TestCase):
