@@ -17,12 +17,15 @@ from typing import List, Optional, Tuple
 from common.ui import SIZE_MD, SIZE_SM, canvas_font, make_button, ui_font
 from engraver_ctrl.frame_core import (
     DEFAULT_HOLE_DIAMETER,
+    EDGE_SNAP,
+    EDGES,
     LAYERS,
-    X_REFS,
-    Y_REFS,
     FrameDesign,
     Issue,
+    default_origin,
+    origins_for,
     point_in_convex,
+    project_to_perimeter,
     sample_design,
 )
 
@@ -41,10 +44,10 @@ UNDO_LIMIT = 200
 TOOLS = (("select", "Select"), ("point", "Point"), ("stick", "Stick"),
          ("hole", "Hole"), ("delete", "Delete"))
 TOOL_HINTS = {
-    "select": "Click to select; drag a point, stick or hole to move it. Right-drag pans, wheel zooms.",
-    "point": "Click to add a point (snaps to the 1 mm grid and the frame edges).",
-    "stick": "Click the start point, then the end point (Esc cancels).",
-    "hole": "Click on a stick to drill a hole (snaps to points and other holes).",
+    "select": "Click to select; drag a point along the frame edge, or drag a stick or hole. Right-drag pans, wheel zooms.",
+    "point": "Click the frame edge to add a point (snaps to the nearest edge and the 1 mm grid).",
+    "stick": "Click the start point, then the end point — both must be on the frame edge (Esc cancels).",
+    "hole": "Click on a stick to drill a hole (snaps to edge points and other holes).",
     "delete": "Click a hole, point or stick to delete it (deleting a point removes its sticks).",
 }
 DESIGN_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
@@ -55,19 +58,22 @@ Truss — stick frame designer
 
 Coordinates
   mm, origin at the bottom-left frame corner, X right, Y up.
-  Points snapped to the right or top edge follow that edge when
-  the frame is resized (Point properties: X from / Y from).
+  Every point lies on the frame rectangle (bottom, right, top or
+  left). Offset is measured from one end of that edge (left/right
+  or bottom/top) and is kept when the frame is resized.
 
 Tools
   Select: click an item to edit it on the left; drag points,
     sticks (moves both end points) or offset holes.
-  Point: add a point (1 mm grid, frame edges).
-  Stick: click two points (or anywhere: points are created).
+  Point: add a point on the nearest frame edge (1 mm grid).
+  Stick: click two points on the frame edge (or the edge itself:
+    points are created there).
     The new stick gets the layer chosen in "New layer".
     "End holes" also drills a hole at both ends.
-  Hole: click on a stick. Near a point the hole is tied to the
-    point; near another stick's hole they share one pin.
-    Otherwise the hole sits at an offset along the stick.
+  Hole: click on a stick. Near a frame point the hole is tied to
+    it; near another stick's hole they share a pin (linked, not a
+    new frame point). Otherwise the hole sits at an offset along
+    the stick.
   Delete: click a hole, point or stick. Del key deletes the
     selection. Ctrl+Z / Ctrl+Y undo / redo.
 
@@ -464,7 +470,7 @@ class TrussTab(tk.Frame):
             px, py = self.w2s(*d.point_xy(pid))
             col = SELECT_COLOR if sel and sel[0] == "point" and sel[1] == pid else POINT_COLOR
             k = 4
-            if p.x_ref == "right" or p.y_ref == "top":
+            if p.origin in ("right", "top"):
                 c.create_polygon(px, py - k - 1, px + k + 1, py, px, py + k + 1, px - k - 1, py,
                                  outline=col, fill="", width=1.5, tags=("point", f"point:{pid}"))
             c.create_line(px - k, py, px + k, py, fill=col, width=1.5, tags=("point", f"point:{pid}"))
@@ -523,7 +529,7 @@ class TrussTab(tk.Frame):
         return None
 
     def snap(self, wx, wy, exclude: Optional[str] = None):
-        """-> (x, y, existing point id or None, x_ref, y_ref)."""
+        """-> (x, y, existing point id or None, edge, origin). Always on an edge."""
         d = self.design
         tol = self._tol()
         best = None
@@ -535,22 +541,10 @@ class TrussTab(tk.Frame):
                 best = (dd, pid)
         if best:
             x, y = d.point_xy(best[1])
-            return x, y, best[1], None, None
-        grid = 1.0
-        x_ref, y_ref = "left", "bottom"
-        if abs(wx) <= tol:
-            x = 0.0
-        elif abs(wx - d.width) <= tol:
-            x, x_ref = d.width, "right"
-        else:
-            x = round(wx / grid) * grid
-        if abs(wy) <= tol:
-            y = 0.0
-        elif abs(wy - d.height) <= tol:
-            y, y_ref = d.height, "top"
-        else:
-            y = round(wy / grid) * grid
-        return x, y, None, x_ref, y_ref
+            p = d.points[best[1]]
+            return x, y, best[1], p.edge, p.origin
+        edge, t, x, y = project_to_perimeter(d.width, d.height, wx, wy, snap=EDGE_SNAP)
+        return x, y, None, edge, default_origin(edge)
 
     # ============================================================== events
     def _on_tool_change(self):
@@ -640,15 +634,15 @@ class TrussTab(tk.Frame):
         sel = dr["sel"]
         if sel[0] == "point":
             pid = sel[1]
-            x, y, _, _, _ = self.snap(wx, wy, exclude=pid)
+            x, y, other, _, _ = self.snap(wx, wy, exclude=pid)
             if (x, y) == d.point_xy(pid):
                 return
-            d.set_point_xy(pid, x, y)
+            d.set_point_xy(pid, x, y, snap=EDGE_SNAP)
         elif sel[0] == "stick":
             dx = round(wx - dr["start"][0])
             dy = round(wy - dr["start"][1])
             for pid, (ox, oy) in dr["orig"].items():
-                d.set_point_xy(pid, ox + dx, oy + dy)
+                d.set_point_xy(pid, ox + dx, oy + dy, snap=EDGE_SNAP)
         elif sel[0] == "hole":
             sid, hid = sel[1], sel[2]
             a, _, u, L = d.axis(sid)
@@ -658,33 +652,33 @@ class TrussTab(tk.Frame):
         self.redraw()
 
     def click_point(self, wx, wy):
-        x, y, pid, xr, yr = self.snap(wx, wy)
+        x, y, pid, edge, origin = self.snap(wx, wy)
         if pid is None:
             self.push_undo()
-            pid = self.design.add_point(x, y, xr, yr)
+            pid = self.design.add_point(x, y, edge=edge, origin=origin)
         self.selection = ("point", pid)
         self.refresh()
         return pid
 
-    def _ensure_point(self, x, y, pid, xr, yr):
+    def _ensure_point(self, x, y, pid, edge, origin):
         if pid is not None:
             return pid
-        return self.design.add_point(x, y, xr or "left", yr or "bottom")
+        return self.design.add_point(x, y, edge=edge, origin=origin or default_origin(edge or "bottom"))
 
     def click_stick(self, wx, wy):
-        x, y, pid, xr, yr = self.snap(wx, wy)
+        x, y, pid, edge, origin = self.snap(wx, wy)
         if self._pending is None:
-            self._pending = (x, y, pid, xr, yr)
+            self._pending = (x, y, pid, edge, origin)
             self.status_var.set("Stick: click the end point (Esc cancels).")
             self.redraw()
             return None
-        sx, sy, spid, sxr, syr = self._pending
+        sx, sy, spid, sedge, sorigin = self._pending
         if math.dist((sx, sy), (x, y)) < 1e-9:
             return None
         self.push_undo()
         d = self.design
-        a = self._ensure_point(sx, sy, spid, sxr, syr)
-        b = self._ensure_point(x, y, pid, xr, yr)
+        a = self._ensure_point(sx, sy, spid, sedge, sorigin)
+        b = self._ensure_point(x, y, pid, edge, origin)
         layer = int(self.new_layer_var.get() or 1)
         sid = d.add_stick(a, b, layer)
         if self.end_holes_var.get():
@@ -733,12 +727,11 @@ class TrussTab(tk.Frame):
             if best:
                 self.push_undo()
                 _, oid, oh = best
-                if oh.point is None:
-                    p = d.hole_xy(oid, oh)
-                    oh.point = d.add_point(*p)
-                    oh.offset = None
-                point_id = oh.point
-                hid = d.add_hole(sid, point=point_id)
+                if oh.point is not None:
+                    hid = d.add_hole(sid, point=oh.point)
+                else:
+                    root = oh.link or oh.id
+                    hid = d.add_hole(sid, link=root)
                 self.selection = ("hole", sid, hid)
                 self.refresh()
                 return hid
@@ -823,10 +816,11 @@ class TrussTab(tk.Frame):
             x, y = d.point_xy(p.id)
             ttk.Label(box, text=f"Point {p.id}", font=ui_font(SIZE_SM, bold=True)).grid(
                 row=0, column=0, columnspan=4, sticky="w")
-            f["x"] = entry("X (mm):", f"{x:g}", 1, 0)
-            f["y"] = entry("Y (mm):", f"{y:g}", 1, 2)
-            f["x_ref"] = combo("X from:", p.x_ref, X_REFS, 2, 0)
-            f["y_ref"] = combo("Y from:", p.y_ref, Y_REFS, 2, 2)
+            f["edge"] = combo("Edge:", p.edge, EDGES, 1, 0)
+            f["origin"] = combo("From:", p.origin, origins_for(p.edge), 1, 2)
+            f["offset"] = entry("Offset (mm):", f"{p.offset:g}", 2, 0)
+            ttk.Label(box, text=f"X {x:g}, Y {y:g}  (on the frame edge)").grid(
+                row=2, column=2, columnspan=2, sticky="w")
             sticks, holes = d.point_users(p.id)
             used = ", ".join(sticks + [h for _, h in holes]) or "nothing"
             ttk.Label(box, text=f"Used by: {used}", wraplength=330).grid(
@@ -854,7 +848,7 @@ class TrussTab(tk.Frame):
                             exportselection=False, activestyle="none")
             for h in s.holes:
                 t, _ = d.hole_local(s.id, h)
-                where = f"at {h.point}" if h.point else "offset"
+                where = f"at {h.point}" if h.point else (f"link {h.link}" if h.link else "offset")
                 lb.insert("end", f"{h.id}: {t:.1f} mm from start ({where}), Ø{h.diameter:g}")
             lb.pack(side="left", fill="x", expand=True)
             lb.bind("<<ListboxSelect>>", lambda _e, lb=lb, s=s: self._select_hole_from_list(lb, s))
@@ -867,18 +861,21 @@ class TrussTab(tk.Frame):
             t, off = d.hole_local(s.id, h)
             ttk.Label(box, text=f"Hole {h.id} on {s.label or s.id}",
                       font=ui_font(SIZE_SM, bold=True)).grid(row=0, column=0, columnspan=4, sticky="w")
-            f["mode"] = combo("Mode:", "point" if h.point else "offset", ("offset", "point"), 1, 0)
+            mode = "point" if h.point else ("link" if h.link else "offset")
+            f["mode"] = combo("Mode:", mode, ("offset", "point", "link"), 1, 0)
             f["diameter"] = entry("Ø (mm):", f"{h.diameter:g}", 1, 2)
             f["offset"] = entry("Offset:", f"{t:g}", 2, 0)
             f["point"] = combo("Point:", h.point or "", list(d.points), 2, 2)
+            links = [hh.id for ss in d.sticks.values() for hh in ss.holes if hh.id != h.id]
+            f["link"] = combo("Link:", h.link or "", links, 3, 0)
             hx, hy = d.hole_xy(s.id, h)
             members = []
             for pin in d.pins():
                 if (s.id, h.id) in pin.holes:
                     members = pin.sticks
             ttk.Label(box, text=f"At X {hx:.1f}, Y {hy:.1f} · pin: {', '.join(members)}",
-                      wraplength=330).grid(row=3, column=0, columnspan=4, sticky="w")
-            row = 4
+                      wraplength=330).grid(row=4, column=0, columnspan=4, sticky="w")
+            row = 5
         btns = ttk.Frame(box)
         btns.grid(row=row, column=0, columnspan=4, sticky="w", pady=(4, 0))
         self.btn_apply = make_button(btns, "Apply", command=self.apply_props)
@@ -913,8 +910,8 @@ class TrussTab(tk.Frame):
         before = d.to_dict()
         try:
             if sel[0] == "point":
-                d.set_point_xy(sel[1], _num(f["x"].get(), "X"), _num(f["y"].get(), "Y"),
-                               f["x_ref"].var.get(), f["y_ref"].var.get())
+                d.set_point_edge(sel[1], f["edge"].var.get(), _num(f["offset"].get(), "Offset"),
+                                 f["origin"].var.get())
             elif sel[0] == "stick":
                 s = d.sticks[sel[1]]
                 start, end = f["start"].var.get(), f["end"].var.get()
@@ -933,13 +930,22 @@ class TrussTab(tk.Frame):
                 if dia <= 0:
                     raise ValueError("Diameter must be positive")
                 h.diameter = dia
-                if f["mode"].var.get() == "point":
+                mode = f["mode"].var.get()
+                if mode == "point":
                     pid = f["point"].var.get()
                     if pid not in d.points:
                         raise ValueError("Choose a point for a point hole")
-                    h.point, h.offset = pid, None
+                    h.point, h.offset, h.link = pid, None, None
+                elif mode == "link":
+                    lid = f["link"].var.get()
+                    if not lid or d.find_hole(lid) is None:
+                        raise ValueError("Choose a hole to link to")
+                    if lid == h.id:
+                        raise ValueError("A hole cannot link to itself")
+                    h.link, h.point, h.offset = lid, None, None
+                    d.hole_xy(sel[1], h)  # raise on cycle / missing
                 else:
-                    h.offset, h.point = _num(f["offset"].get(), "Offset"), None
+                    h.offset, h.point, h.link = _num(f["offset"].get(), "Offset"), None, None
                 d.prune_points()
         except ValueError as e:
             self.design = FrameDesign.from_dict(before)

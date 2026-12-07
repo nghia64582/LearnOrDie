@@ -5,20 +5,25 @@ corner, X to the right, Y up.
 
 Model
 -----
-* Point: a named position. ``x``/``y`` are offsets from the edge named by
-  ``x_ref`` ("left" | "right") and ``y_ref`` ("bottom" | "top"), so a
-  point anchored to the right/top edge follows when the frame is resized.
+* Point: a named position on the frame rectangle (never in the interior).
+  Stored as ``edge`` ("bottom" | "right" | "top" | "left"), ``offset``
+  along that edge, and ``origin`` (the end the offset is measured from:
+  left/right on the horizontal edges, bottom/top on the vertical ones).
+  Corners belong to one edge and are allowed. Resizing the frame keeps
+  the edge and origin and clamps the offset to the new edge length.
 * Stick: placed by two points (``start``/``end``). They are the centres of
   the two rounded caps (cap radius R = W/2 + 1 = 6 on a 10 mm stick), so
   the cut piece is ``|end - start| + 2R`` long and must fit the usable
   stick length (stock 114 - width 10 = 104 mm). Every stick has a layer
   (1-3) so sticks that cross must lie in different layers.
-* Hole: drilled in one stick, either at a point (``point``: hole follows
-  that point) or at ``offset`` mm along the stick axis from ``start``.
-  Holes of different sticks at the same position form a pin.
+* Hole: drilled in one stick, at a frame ``point``, at ``offset`` mm along
+  the stick axis from ``start``, or ``link``ed to another hole (a shared
+  pin that is not a frame point — used when the pin sits inside the
+  frame). Holes of different sticks at the same position form a pin.
 
-JSON: ``{"schema": "laserctrl.stick_frame", "version": 1, ...}`` - see
-``FrameDesign.to_dict``. Loaders accept any version <= SCHEMA_VERSION.
+JSON: ``{"schema": "laserctrl.stick_frame", "version": 2, ...}`` - see
+``FrameDesign.to_dict``. Loaders accept any version <= SCHEMA_VERSION;
+version 1 files are migrated (off-edge points are projected).
 """
 
 from __future__ import annotations
@@ -30,7 +35,7 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence, Tuple
 
 SCHEMA_NAME = "laserctrl.stick_frame"
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 DEFAULT_STOCK_LENGTH = 114.0
 DEFAULT_WIDTH = 10.0
@@ -44,8 +49,9 @@ COLLISION_DEPTH = 0.01  # overlap deeper than this -> collision error
 HOLE_WALL = 1.0         # min wood between hole edge and stick edge/end
 ARC_SEGMENTS = 10
 
-X_REFS = ("left", "right")
-Y_REFS = ("bottom", "top")
+EDGES = ("bottom", "right", "top", "left")
+EDGE_SNAP = 1.0         # mm grid when adding / dragging a point along an edge
+OFF_EDGE_TOL = 0.05     # mm: on-edge test and defensive validation
 
 Vec = Tuple[float, float]
 
@@ -56,18 +62,19 @@ Vec = Tuple[float, float]
 
 @dataclass
 class Point:
+    """A point on the frame perimeter (one edge + offset from origin)."""
     id: str
-    x: float = 0.0
-    y: float = 0.0
-    x_ref: str = "left"
-    y_ref: str = "bottom"
+    edge: str = "bottom"
+    offset: float = 0.0
+    origin: str = "left"
 
 
 @dataclass
 class Hole:
     id: str
     offset: Optional[float] = None   # mm along the axis from start
-    point: Optional[str] = None      # or: at this point
+    point: Optional[str] = None      # or: at this frame point
+    link: Optional[str] = None       # or: follow another hole (shared pin)
     diameter: float = DEFAULT_HOLE_DIAMETER
 
     @property
@@ -227,8 +234,91 @@ def matrix_rank(rows: List[List[float]], tol: float = 1e-9) -> int:
 
 
 # ---------------------------------------------------------------------------
+# Perimeter (points live only on the frame rectangle)
+# ---------------------------------------------------------------------------
+
+def origins_for(edge: str) -> Tuple[str, str]:
+    if edge not in EDGES:
+        raise ValueError(f"edge must be one of {EDGES}")
+    return ("left", "right") if edge in ("bottom", "top") else ("bottom", "top")
+
+
+def default_origin(edge: str) -> str:
+    return origins_for(edge)[0]
+
+
+def edge_axis_length(width: float, height: float, edge: str) -> float:
+    return float(width) if edge in ("bottom", "top") else float(height)
+
+
+def perimeter_xy(width: float, height: float, edge: str, offset: float,
+                 origin: Optional[str] = None) -> Vec:
+    """World coordinates of an edge point. Offset is not clamped."""
+    origin = default_origin(edge) if origin is None else origin
+    if origin not in origins_for(edge):
+        raise ValueError(f"origin {origin!r} is not valid on the {edge} edge")
+    t = float(offset)
+    L = edge_axis_length(width, height, edge)
+    if origin == origins_for(edge)[1]:
+        t = L - t
+    if edge == "bottom":
+        return (t, 0.0)
+    if edge == "right":
+        return (float(width), t)
+    if edge == "top":
+        return (t, float(height))
+    return (0.0, t)
+
+
+def project_to_perimeter(width: float, height: float, x: float, y: float,
+                         snap: Optional[float] = None,
+                         edge: Optional[str] = None
+                         ) -> Tuple[str, float, float, float]:
+    """Project (x, y) onto the frame rectangle.
+
+    Returns (edge, t_from_start, wx, wy). ``t_from_start`` is measured from
+    the left end of a horizontal edge or the bottom end of a vertical one.
+    Ties (corners) prefer edges in the order bottom, right, top, left.
+    """
+    W, H = float(width), float(height)
+    x, y = float(x), float(y)
+    cands = [
+        ("bottom", max(0.0, min(W, x)), 0.0),
+        ("right",  W, max(0.0, min(H, y))),
+        ("top",    max(0.0, min(W, x)), H),
+        ("left",   0.0, max(0.0, min(H, y))),
+    ]
+    if edge is not None:
+        if edge not in EDGES:
+            raise ValueError(f"edge must be one of {EDGES}")
+        cands = [c for c in cands if c[0] == edge]
+    best = min(cands, key=lambda c: (_dist((x, y), (c[1], c[2])), EDGES.index(c[0])))
+    e, wx, wy = best
+    t = wx if e in ("bottom", "top") else wy
+    if snap:
+        t = round(t / float(snap)) * float(snap)
+        L = W if e in ("bottom", "top") else H
+        t = max(0.0, min(L, t))
+        if e == "bottom":
+            wx, wy = t, 0.0
+        elif e == "right":
+            wx, wy = W, t
+        elif e == "top":
+            wx, wy = t, H
+        else:
+            wx, wy = 0.0, t
+    return e, t, wx, wy
+
+
+def point_to_perimeter_distance(width: float, height: float, x: float, y: float) -> float:
+    _, _, wx, wy = project_to_perimeter(width, height, x, y)
+    return _dist((x, y), (wx, wy))
+
+
+# ---------------------------------------------------------------------------
 # Design
 # ---------------------------------------------------------------------------
+
 
 class FrameDesign:
     def __init__(self, width: float = 300.0, height: float = 60.0,
@@ -239,6 +329,7 @@ class FrameDesign:
         self.name = name
         self.points: Dict[str, Point] = {}
         self.sticks: Dict[str, Stick] = {}
+        self.load_warnings: List[Issue] = []
 
     # ---- ids ----------------------------------------------------------
     def _next_id(self, prefix: str, used) -> str:
@@ -252,34 +343,63 @@ class FrameDesign:
         return [h.id for s in self.sticks.values() for h in s.holes]
 
     # ---- points -------------------------------------------------------
+    def edge_length(self, edge: str) -> float:
+        return edge_axis_length(self.width, self.height, edge)
+
     def point_xy(self, pid: str) -> Vec:
         p = self.points[pid]
-        x = p.x if p.x_ref == "left" else self.width - p.x
-        y = p.y if p.y_ref == "bottom" else self.height - p.y
-        return (x, y)
+        return perimeter_xy(self.width, self.height, p.edge, p.offset, p.origin)
 
-    def set_point_xy(self, pid: str, x: float, y: float,
-                     x_ref: Optional[str] = None, y_ref: Optional[str] = None) -> None:
+    def point_t(self, pid: str) -> float:
+        """Offset of a point from the start (left/bottom) of its edge."""
         p = self.points[pid]
-        if x_ref is not None:
-            if x_ref not in X_REFS:
-                raise ValueError(f"x_ref must be one of {X_REFS}")
-            p.x_ref = x_ref
-        if y_ref is not None:
-            if y_ref not in Y_REFS:
-                raise ValueError(f"y_ref must be one of {Y_REFS}")
-            p.y_ref = y_ref
-        p.x = float(x) if p.x_ref == "left" else self.width - float(x)
-        p.y = float(y) if p.y_ref == "bottom" else self.height - float(y)
+        L = self.edge_length(p.edge)
+        if p.origin == origins_for(p.edge)[1]:
+            return L - p.offset
+        return p.offset
 
-    def add_point(self, x: float, y: float, x_ref: str = "left", y_ref: str = "bottom",
-                  pid: Optional[str] = None) -> str:
-        """Add a point at world (x, y); refs choose the edge it follows."""
+    def _assign_point(self, pid: str, edge: str, t_from_start: float,
+                      origin: Optional[str] = None, keep_origin: bool = True) -> None:
+        p = self.points[pid]
+        if edge not in EDGES:
+            raise ValueError(f"edge must be one of {EDGES}")
+        if origin is None and keep_origin and p.edge == edge and p.origin in origins_for(edge):
+            origin = p.origin
+        elif origin is None:
+            origin = default_origin(edge)
+        if origin not in origins_for(edge):
+            raise ValueError(f"origin {origin!r} is not valid on the {edge} edge")
+        L = self.edge_length(edge)
+        t = max(0.0, min(L, float(t_from_start)))
+        p.edge, p.origin = edge, origin
+        p.offset = (L - t) if origin == origins_for(edge)[1] else t
+
+    def set_point_edge(self, pid: str, edge: str, offset: float,
+                       origin: Optional[str] = None) -> None:
+        """Place a point on an edge. Offset is from ``origin`` and is clamped."""
+        origin = default_origin(edge) if origin is None else origin
+        L = self.edge_length(edge)
+        t = L - float(offset) if origin == origins_for(edge)[1] else float(offset)
+        self._assign_point(pid, edge, t, origin, keep_origin=False)
+
+    def set_point_xy(self, pid: str, x: float, y: float, edge: Optional[str] = None,
+                     origin: Optional[str] = None, snap: Optional[float] = None) -> None:
+        """Project (x, y) onto the perimeter (or onto ``edge`` if given)."""
+        e, t, _, _ = project_to_perimeter(self.width, self.height, x, y, snap=snap, edge=edge)
+        self._assign_point(pid, e, t, origin, keep_origin=origin is None)
+
+    def add_point(self, x: float, y: float, edge: Optional[str] = None,
+                  origin: Optional[str] = None, pid: Optional[str] = None,
+                  snap: Optional[float] = None) -> str:
+        """Add a point: (x, y) is projected onto the frame perimeter."""
         pid = pid or self._next_id("P", self.points)
         if pid in self.points:
             raise ValueError(f"Point {pid} already exists")
-        self.points[pid] = Point(pid)
-        self.set_point_xy(pid, x, y, x_ref, y_ref)
+        e, t, _, _ = project_to_perimeter(self.width, self.height, x, y, snap=snap, edge=edge)
+        if origin is None:
+            origin = default_origin(e)
+        self.points[pid] = Point(pid, e, 0.0, origin)
+        self._assign_point(pid, e, t, origin, keep_origin=False)
         return pid
 
     def find_point(self, x: float, y: float, tol: float = PIN_TOL) -> Optional[str]:
@@ -378,16 +498,29 @@ class FrameDesign:
 
     # ---- holes --------------------------------------------------------
     def add_hole(self, sid: str, offset: Optional[float] = None, point: Optional[str] = None,
-                 diameter: float = DEFAULT_HOLE_DIAMETER, hid: Optional[str] = None) -> str:
-        if (offset is None) == (point is None):
-            raise ValueError("A hole needs either an offset or a point")
+                 link: Optional[str] = None, diameter: float = DEFAULT_HOLE_DIAMETER,
+                 hid: Optional[str] = None) -> str:
+        modes = sum(v is not None for v in (offset, point, link))
+        if modes != 1:
+            raise ValueError("A hole needs exactly one of offset, point or link")
         if point is not None and point not in self.points:
             raise ValueError(f"Unknown point {point}")
+        if link is not None:
+            if self.find_hole(link) is None:
+                raise ValueError(f"Unknown hole {link}")
         hid = hid or self._next_id("H", self._all_hole_ids())
         if hid in self._all_hole_ids():
             raise ValueError(f"Hole {hid} already exists")
+        if link == hid:
+            raise ValueError("A hole cannot link to itself")
         self.sticks[sid].holes.append(
-            Hole(hid, None if offset is None else float(offset), point, float(diameter)))
+            Hole(hid, None if offset is None else float(offset), point, link, float(diameter)))
+        if link is not None:
+            try:
+                self.hole_xy(sid, self.get_hole(sid, hid))
+            except ValueError:
+                self.sticks[sid].holes = [h for h in self.sticks[sid].holes if h.id != hid]
+                raise
         return hid
 
     def get_hole(self, sid: str, hid: str) -> Hole:
@@ -404,16 +537,53 @@ class FrameDesign:
         return None
 
     def remove_hole(self, sid: str, hid: str, prune: bool = True) -> None:
+        if hid in self._all_hole_ids():
+            self._retarget_links(sid, hid)
         s = self.sticks[sid]
         s.holes = [h for h in s.holes if h.id != hid]
         if prune:
             self.prune_points()
 
+    def _retarget_links(self, sid: str, hid: str) -> None:
+        """Keep shared pins alive when their target hole is removed."""
+        gone = self.get_hole(sid, hid)
+        followers = [(s.id, h) for s in self.sticks.values() for h in s.holes if h.link == hid]
+        if not followers:
+            return
+        if gone.point is not None:
+            for _, fh in followers:
+                fh.link, fh.point, fh.offset = None, gone.point, None
+            return
+        root_sid, root = followers[0]
+        if gone.link is not None:
+            root.link, root.point, root.offset = gone.link, None, None
+        else:
+            pos = self.hole_xy(sid, gone)
+            a, _, u, L = self.axis(root_sid)
+            t = max(0.0, min(L, _dot(_sub(pos, a), u)))
+            root.link, root.point, root.offset = None, None, t
+        for _, fh in followers[1:]:
+            if fh is root:
+                continue
+            fh.link, fh.point, fh.offset = root.id, None, None
+
     def hole_xy(self, sid: str, hole: Hole) -> Vec:
-        if hole.point is not None:
-            return self.point_xy(hole.point)
-        a, _, u, _ = self.axis(sid)
-        return (a[0] + u[0] * hole.offset, a[1] + u[1] * hole.offset)
+        seen = set()
+        cur_sid, cur = sid, hole
+        while cur.link is not None:
+            if cur.id in seen:
+                raise ValueError(f"{hole.id}: hole link cycle")
+            seen.add(cur.id)
+            found = self.find_hole(cur.link)
+            if found is None:
+                raise ValueError(f"{cur.id}: linked hole {cur.link} is missing")
+            cur_sid, cur = found
+        if cur.point is not None:
+            return self.point_xy(cur.point)
+        if cur.offset is None:
+            return self.axis(cur_sid)[0]
+        a, _, u, _ = self.axis(cur_sid)
+        return (a[0] + u[0] * cur.offset, a[1] + u[1] * cur.offset)
 
     def hole_local(self, sid: str, hole: Hole) -> Tuple[float, float]:
         """(t along axis from start, signed distance from the axis)."""
@@ -426,13 +596,18 @@ class FrameDesign:
         if width <= 0 or height <= 0:
             raise ValueError("Frame size must be positive")
         self.width, self.height = float(width), float(height)
+        for p in self.points.values():
+            p.offset = max(0.0, min(self.edge_length(p.edge), p.offset))
 
     # ---- pins ---------------------------------------------------------
     def pins(self) -> List[Pin]:
         out: List[Pin] = []
         for s in self.sticks.values():
             for h in s.holes:
-                p = self.hole_xy(s.id, h)
+                try:
+                    p = self.hole_xy(s.id, h)
+                except ValueError:
+                    continue
                 for pin in out:
                     if _dist(pin.pos, p) <= PIN_TOL:
                         pin.holes.append((s.id, h.id))
@@ -473,6 +648,40 @@ class FrameDesign:
         issues: List[Issue] = []
         E = lambda code, msg, refs: issues.append(Issue("error", code, msg, refs))
         W = lambda code, msg, refs: issues.append(Issue("warning", code, msg, refs))
+        issues.extend(self.load_warnings)
+        for p in self.points.values():
+            ref = [("point", p.id)]
+            if p.edge not in EDGES:
+                E("point_off_edge", f"{p.id}: unknown edge {p.edge!r}", ref)
+                continue
+            try:
+                origins_for(p.edge)  # also checks edge
+                if p.origin not in origins_for(p.edge):
+                    E("point_off_edge", f"{p.id}: origin {p.origin!r} is not valid on the {p.edge} edge", ref)
+                    continue
+            except ValueError as e:
+                E("point_off_edge", f"{p.id}: {e}", ref)
+                continue
+            L = self.edge_length(p.edge)
+            if p.offset < -OFF_EDGE_TOL or p.offset > L + OFF_EDGE_TOL:
+                E("point_off_edge", f"{p.id}: offset {p.offset:g} is outside the {p.edge} edge "
+                                    f"(0–{L:g} mm)", ref)
+                continue
+            xy = self.point_xy(p.id)
+            dist = point_to_perimeter_distance(self.width, self.height, *xy)
+            if dist > OFF_EDGE_TOL:
+                E("point_off_edge", f"{p.id} at ({xy[0]:.1f}, {xy[1]:.1f}) is {dist:.1f} mm "
+                                    f"off the frame edge", ref)
+        # hole links
+        for s in self.sticks.values():
+            for h in s.holes:
+                if h.link is None:
+                    continue
+                href = [("hole", s.id, h.id)]
+                try:
+                    self.hole_xy(s.id, h)
+                except ValueError as e:
+                    E("hole_link", str(e), href)
         polys: Dict[str, List[Vec]] = {}
         for s in self.sticks.values():
             ref = [("stick", s.id)]
@@ -496,7 +705,10 @@ class FrameDesign:
                 if h.point is not None and h.point not in self.points:
                     E("missing_point", f"{s.id}/{h.id}: point {h.point} missing", href)
                     continue
-                t, off = self.hole_local(s.id, h)
+                try:
+                    t, off = self.hole_local(s.id, h)
+                except ValueError:
+                    continue
                 ts.append((t, h))
                 r = h.radius
                 # along the axis: hole centre should sit within the cap centres
@@ -574,7 +786,10 @@ class FrameDesign:
             for h in s.holes:
                 if h.point is not None and h.point not in self.points:
                     continue
-                p = self.hole_xy(s.id, h)
+                try:
+                    p = self.hole_xy(s.id, h)
+                except ValueError:
+                    continue
                 pin = pin_of.get((s.id, h.id))
                 for o in self.sticks.values():
                     if o.id == s.id or o.layer == s.layer or o.id not in polys:
@@ -618,7 +833,7 @@ class FrameDesign:
             "frame": {"width": self.width, "height": self.height},
             "stock": {"length": self.stock_length},
             "points": [
-                {"id": p.id, "x": p.x, "y": p.y, "x_ref": p.x_ref, "y_ref": p.y_ref}
+                {"id": p.id, "edge": p.edge, "offset": p.offset, "origin": p.origin}
                 for p in self.points.values()
             ],
             "sticks": [
@@ -645,13 +860,9 @@ class FrameDesign:
         d = cls(fr.get("width", 300.0), fr.get("height", 60.0),
                 data.get("stock", {}).get("length", DEFAULT_STOCK_LENGTH), data.get("name", ""))
         for p in data.get("points", []):
-            pid = str(p["id"])
-            if pid in d.points:
-                raise ValueError(f"Duplicate point id {pid}")
-            xr, yr = p.get("x_ref", "left"), p.get("y_ref", "bottom")
-            if xr not in X_REFS or yr not in Y_REFS:
-                raise ValueError(f"Point {pid}: bad edge reference")
-            d.points[pid] = Point(pid, float(p["x"]), float(p["y"]), xr, yr)
+            warn = d._import_point(p)
+            if warn is not None:
+                d.load_warnings.append(warn)
         hole_ids = set()
         for s in data.get("sticks", []):
             sid = str(s["id"])
@@ -670,13 +881,18 @@ class FrameDesign:
                 hole_ids.add(hid)
                 pt = h.get("point")
                 off = h.get("offset")
-                if (pt is None) == (off is None):
-                    raise ValueError(f"Hole {hid}: needs exactly one of point/offset")
+                link = h.get("link")
+                if sum(v is not None for v in (pt, off, link)) != 1:
+                    raise ValueError(f"Hole {hid}: needs exactly one of point, offset or link")
                 if pt is not None and pt not in d.points:
                     raise ValueError(f"Hole {hid}: unknown point {pt}")
-                st.holes.append(Hole(hid, None if off is None else float(off), pt,
+                st.holes.append(Hole(hid, None if off is None else float(off), pt, link,
                                      float(h.get("diameter", DEFAULT_HOLE_DIAMETER))))
             d.sticks[sid] = st
+        for s in d.sticks.values():
+            for h in s.holes:
+                if h.link is not None and d.find_hole(h.link) is None:
+                    raise ValueError(f"Hole {h.id}: unknown link {h.link}")
         return d
 
     def to_json(self) -> str:
@@ -703,9 +919,63 @@ class FrameDesign:
     def copy(self) -> "FrameDesign":
         return copy.deepcopy(self)
 
+    def _import_point(self, raw: dict) -> Optional[Issue]:
+        """Load one point from JSON (v1 or v2). Off-edge points are projected."""
+        pid = str(raw["id"])
+        if pid in self.points:
+            raise ValueError(f"Duplicate point id {pid}")
+        if raw.get("edge") is not None:
+            edge = str(raw["edge"])
+            if edge not in EDGES:
+                raise ValueError(f"Point {pid}: unknown edge {edge!r}")
+            origin = str(raw.get("origin") or default_origin(edge))
+            if origin not in origins_for(edge):
+                raise ValueError(f"Point {pid}: origin {origin!r} is not valid on the {edge} edge")
+            offset = float(raw.get("offset", 0))
+            L = self.edge_length(edge)
+            clamped = max(0.0, min(L, offset))
+            self.points[pid] = Point(pid, edge, clamped, origin)
+            if abs(clamped - offset) > OFF_EDGE_TOL:
+                return Issue("warning", "projected_point",
+                             f"{pid}: offset {offset:g} clamped to {clamped:g} on the {edge} edge",
+                             [("point", pid)])
+            return None
+        # v1: x / y / x_ref / y_ref
+        xr = raw.get("x_ref", "left")
+        yr = raw.get("y_ref", "bottom")
+        if xr not in ("left", "right") or yr not in ("bottom", "top"):
+            raise ValueError(f"Point {pid}: bad edge reference")
+        if "x" not in raw or "y" not in raw:
+            raise ValueError(f"Point {pid}: expected edge/offset or x/y")
+        x, y = float(raw["x"]), float(raw["y"])
+        wx = x if xr == "left" else self.width - x
+        wy = y if yr == "bottom" else self.height - y
+        e, t, px, py = project_to_perimeter(self.width, self.height, wx, wy)
+        dist = _dist((wx, wy), (px, py))
+        if dist <= OFF_EDGE_TOL:
+            if e in ("bottom", "top"):
+                origin, offset = xr, x
+            else:
+                origin, offset = yr, y
+            if origin not in origins_for(e):
+                origin = default_origin(e)
+                offset = t if origin == origins_for(e)[0] else self.edge_length(e) - t
+            self.points[pid] = Point(pid, e, 0.0, origin)
+            self.set_point_edge(pid, e, offset, origin)
+            return None
+        origin = default_origin(e)
+        self.points[pid] = Point(pid, e, 0.0, origin)
+        self._assign_point(pid, e, t, origin, keep_origin=False)
+        return Issue(
+            "warning", "projected_point",
+            f"{pid} was at ({wx:g}, {wy:g}), moved to the {e} edge at ({px:g}, {py:g})",
+            [("point", pid)],
+        )
+
 
 def migrate(data: dict, version: int) -> dict:
-    """Upgrade older schema versions in place (only v1 exists so far)."""
+    """Upgrade older schema versions in place. Point projection happens in
+    FrameDesign._import_point so both v1 and odd v2 files are covered."""
     return data
 
 
@@ -713,6 +983,8 @@ def _hole_dict(h: Hole) -> dict:
     d = {"id": h.id, "diameter": h.diameter}
     if h.point is not None:
         d["point"] = h.point
+    elif h.link is not None:
+        d["link"] = h.link
     else:
         d["offset"] = h.offset
     return d
@@ -742,13 +1014,13 @@ def sample_design(with_collision: bool = True) -> FrameDesign:
     warning). Optionally one brace on L2 that hits the right vertical."""
     d = FrameDesign(90, 60, name="Sample Warren 90x60")
     bl = d.add_point(0, 0)
-    br = d.add_point(90, 0, x_ref="right")
-    tl = d.add_point(0, 60, y_ref="top")
-    tr = d.add_point(90, 60, x_ref="right", y_ref="top")
+    br = d.add_point(90, 0, edge="bottom", origin="right")
+    tl = d.add_point(0, 60, edge="top", origin="left")
+    tr = d.add_point(90, 60, edge="top", origin="right")
     b1 = d.add_point(14, 0)
-    t1 = d.add_point(38, 60, y_ref="top")
-    t2 = d.add_point(52, 60, y_ref="top")
-    b2 = d.add_point(76, 0, x_ref="right")
+    t1 = d.add_point(38, 60, edge="top")
+    t2 = d.add_point(52, 60, edge="top")
+    b2 = d.add_point(76, 0, edge="bottom", origin="right")
     bot = d.add_stick(bl, br, 1, label="Bottom")
     top = d.add_stick(tl, tr, 1, label="Top")
     v1 = d.add_stick(bl, tl, 2, label="Left")
@@ -760,7 +1032,9 @@ def sample_design(with_collision: bool = True) -> FrameDesign:
         for p in pts:
             d.add_hole(sid, point=p)
     if with_collision:
-        c1 = d.add_point(66, 12)
-        c2 = d.add_point(92, 40)
+        # Both ends on the frame: bottom edge and right edge. The stick
+        # still crosses the right vertical on layer 2 (a deliberate collision).
+        c1 = d.add_point(70, 60)
+        c2 = d.add_point(90, 20)
         d.add_stick(c1, c2, 2, label="Brace")
     return d

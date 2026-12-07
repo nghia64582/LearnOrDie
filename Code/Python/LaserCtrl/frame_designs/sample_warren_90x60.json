@@ -1,6 +1,6 @@
 {
   "schema": "laserctrl.stick_frame",
-  "version": 1,
+  "version": 2,
   "name": "Sample Warren 90x60",
   "units": "mm",
   "frame": {
@@ -13,73 +13,63 @@
   "points": [
     {
       "id": "P1",
-      "x": 0.0,
-      "y": 0.0,
-      "x_ref": "left",
-      "y_ref": "bottom"
+      "edge": "bottom",
+      "offset": 0.0,
+      "origin": "left"
     },
     {
       "id": "P2",
-      "x": 0.0,
-      "y": 0.0,
-      "x_ref": "right",
-      "y_ref": "bottom"
+      "edge": "bottom",
+      "offset": 0.0,
+      "origin": "right"
     },
     {
       "id": "P3",
-      "x": 0.0,
-      "y": 0.0,
-      "x_ref": "left",
-      "y_ref": "top"
+      "edge": "top",
+      "offset": 0.0,
+      "origin": "left"
     },
     {
       "id": "P4",
-      "x": 0.0,
-      "y": 0.0,
-      "x_ref": "right",
-      "y_ref": "top"
+      "edge": "top",
+      "offset": 0.0,
+      "origin": "right"
     },
     {
       "id": "P5",
-      "x": 14.0,
-      "y": 0.0,
-      "x_ref": "left",
-      "y_ref": "bottom"
+      "edge": "bottom",
+      "offset": 14.0,
+      "origin": "left"
     },
     {
       "id": "P6",
-      "x": 38.0,
-      "y": 0.0,
-      "x_ref": "left",
-      "y_ref": "top"
+      "edge": "top",
+      "offset": 38.0,
+      "origin": "left"
     },
     {
       "id": "P7",
-      "x": 52.0,
-      "y": 0.0,
-      "x_ref": "left",
-      "y_ref": "top"
+      "edge": "top",
+      "offset": 52.0,
+      "origin": "left"
     },
     {
       "id": "P8",
-      "x": 14.0,
-      "y": 0.0,
-      "x_ref": "right",
-      "y_ref": "bottom"
+      "edge": "bottom",
+      "offset": 14.0,
+      "origin": "right"
     },
     {
       "id": "P9",
-      "x": 66.0,
-      "y": 12.0,
-      "x_ref": "left",
-      "y_ref": "bottom"
+      "edge": "top",
+      "offset": 70.0,
+      "origin": "left"
     },
     {
       "id": "P10",
-      "x": 92.0,
-      "y": 40.0,
-      "x_ref": "left",
-      "y_ref": "bottom"
+      "edge": "right",
+      "offset": 20.0,
+      "origin": "bottom"
     }
   ],
   "sticks": [

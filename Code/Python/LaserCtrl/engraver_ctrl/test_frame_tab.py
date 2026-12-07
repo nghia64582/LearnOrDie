@@ -48,25 +48,27 @@ class FrameTabTests(unittest.TestCase):
         d = tab.design
         tab.tool_var.set("point")
         tab._on_tool_change()
-        pid = tab.click_point(10.3, 20.6)
-        self.assertEqual(d.point_xy(pid), (10, 21))
-        # snapping to the right/top edge anchors the point to it
+        pid = tab.click_point(10.3, 0.4)
+        self.assertEqual(d.point_xy(pid), (10, 0))
+        self.assertEqual(d.points[pid].edge, "bottom")
+        # a click near the top-right corner lands on the corner
         tol = tab._tol() / 2
-        pid2 = tab.click_point(300 - tol, 60 - tol)
-        self.assertEqual((d.points[pid2].x_ref, d.points[pid2].y_ref), ("right", "top"))
-        self.assertEqual(tab.click_point(10.2, 20.9), pid)   # existing point reused
+        pid2 = tab.click_point(305, 40)
+        self.assertEqual(d.point_xy(pid2), (300, 40))
+        self.assertEqual(d.points[pid2].edge, "right")
+        self.assertEqual(tab.click_point(10.2, 0.3), pid)   # existing point reused
         tab.tool_var.set("stick")
         tab.new_layer_var.set("2")
         tab.end_holes_var.set(True)
-        self.assertIsNone(tab.click_stick(10, 21))
-        sid = tab.click_stick(80, 21)
+        self.assertIsNone(tab.click_stick(10, 0))
+        sid = tab.click_stick(80, 0.2)
         self.assertEqual(d.sticks[sid].layer, 2)
         self.assertEqual(len(d.sticks[sid].holes), 2)
         self.assertEqual(len(d.points), 3)
         tab.tool_var.set("hole")
-        hid = tab.click_hole(45.4, 21.2)
+        hid = tab.click_hole(45.4, 0.2)
         h = d.get_hole(sid, hid)
-        self.assertEqual((h.offset, h.point), (35, None))
+        self.assertEqual((h.offset, h.point, h.link), (35, None, None))
         n_undo = len(tab._undo)
         tab.undo()
         self.assertEqual(len(tab.design.sticks[sid].holes), 2)
@@ -80,18 +82,23 @@ class FrameTabTests(unittest.TestCase):
 
     def test_hole_snaps_to_other_stick_hole_and_makes_pin(self):
         tab = self.make_tab()
+        from engraver_ctrl.frame_core import FrameDesign
+        tab.set_design(FrameDesign(80, 60))
         d = tab.design
         a = d.add_stick(d.add_point(0, 30), d.add_point(80, 30), 1)
         b = d.add_stick(d.add_point(40, 0), d.add_point(40, 60), 2)
-        d.add_hole(a, offset=40)
+        h1 = d.add_hole(a, offset=40)
         tab.refresh()
         tab.tool_var.set("hole")
         tab.layer_vis[1].set(False)          # click lands on b (layer 1 hidden)
         hid = tab.click_hole(40.5, 30.4)
         tab.layer_vis[1].set(True)
         h = d.get_hole(b, hid)
-        self.assertIsNotNone(h.point)
-        self.assertEqual(d.sticks[a].holes[0].point, h.point)
+        self.assertEqual(h.link, h1)
+        self.assertIsNone(h.point)
+        # the pin is inside the frame, but no frame point was created there
+        self.assertFalse(any(abs(d.point_xy(p)[0] - 40) < 1e-6 and abs(d.point_xy(p)[1] - 30) < 1e-6
+                             for p in d.points))
         pins = [p for p in d.pins() if len(p.sticks) == 2]
         self.assertEqual(len(pins), 1)
         self.assertNotIn("hole_blocked", [i.code for i in tab.issues])
@@ -112,20 +119,26 @@ class FrameTabTests(unittest.TestCase):
         # stick properties: change layer + label
         tab.select(("stick", "S7"))
         f = tab.prop_fields
-        f["layer"].var.set("1")
+        f["layer"].var.set("3")
         f["label"].delete(0, "end")
-        f["label"].insert(0, "Brace1")
+        f["label"].insert(0, "Brace3")
         tab.apply_props()
-        self.assertEqual(tab.design.sticks["S7"].layer, 1)
-        self.assertEqual(tab.design.sticks["S7"].label, "Brace1")
+        self.assertEqual(tab.design.sticks["S7"].layer, 3)
+        self.assertEqual(tab.design.sticks["S7"].label, "Brace3")
         self.assertNotIn("collision", [i.code for i in tab.issues])
-        # point properties: exact coordinates and edge reference
+        # point properties: edge + offset
         tab.select(("point", "P1"))
-        tab.prop_fields["x"].delete(0, "end")
-        tab.prop_fields["x"].insert(0, "abc")
+        tab.prop_fields["offset"].delete(0, "end")
+        tab.prop_fields["offset"].insert(0, "abc")
         with mock.patch("engraver_ctrl.tab_truss.messagebox.showerror") as err:
             tab.apply_props()
             err.assert_called_once()
+        tab.prop_fields["offset"].delete(0, "end")
+        tab.prop_fields["offset"].insert(0, "20")
+        tab.prop_fields["edge"].var.set("bottom")
+        tab.prop_fields["origin"].var.set("left")
+        tab.apply_props()
+        self.assertEqual(tab.design.point_xy("P1"), (20, 0))
         tab.select(("hole", "S1", "H2"))
         self.assertEqual(tab.prop_fields["mode"].var.get(), "point")
         tab.prop_fields["mode"].var.set("offset")
@@ -218,6 +231,38 @@ class FrameTabTests(unittest.TestCase):
         self.assertEqual(win.title(), "Truss Help")
         win.event_generate("<Escape>")
         self.root.update()
+
+    def test_drag_point_around_corner_and_legacy_load(self):
+        tab = self.make_tab()
+        tab.tool_var.set("point")
+        pid = tab.click_point(10, 0)
+        tab.tool_var.set("select")
+        tab.click_select(10, 0)
+        tab.drag_to(-2, 18.2)
+        tab._on_release(None)
+        self.assertEqual(tab.design.points[pid].edge, "left")
+        self.assertEqual(tab.design.point_xy(pid), (0, 18))
+        # v1 file with an interior point: projected, warning in Checks
+        import json, os, tempfile
+        from engraver_ctrl.frame_core import SCHEMA_NAME
+        data = {
+            "schema": SCHEMA_NAME, "version": 1,
+            "frame": {"width": 90, "height": 60},
+            "points": [
+                {"id": "A", "x": 0, "y": 0, "x_ref": "left", "y_ref": "bottom"},
+                {"id": "B", "x": 40, "y": 0, "x_ref": "left", "y_ref": "bottom"},
+                {"id": "IN", "x": 20, "y": 5, "x_ref": "left", "y_ref": "bottom"},
+            ],
+            "sticks": [{"id": "S", "start": "A", "end": "B", "label": "Bottom"}],
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "old.json")
+            with open(path, "w") as f:
+                json.dump(data, f)
+            self.assertTrue(tab.on_load(path))
+        self.assertEqual(tab.design.point_xy("IN")[1], 0)   # moved onto the bottom edge
+        self.assertIn("projected_point", [i.code for i in tab.issues])
+
 
 
 if __name__ == "__main__":
