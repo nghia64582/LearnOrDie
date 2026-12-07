@@ -19,18 +19,25 @@ from engraver_ctrl.frame_core import (
     FrameDesign,
     convex_distance,
     convex_overlap_depth,
+    duplicate_stick,
     limit_move,
+    perimeter_points_at_distance,
     matrix_rank,
     perimeter_from_param,
     perimeter_param,
     point_in_convex,
     project_to_perimeter,
     sample_design,
+    set_stick_length,
 )
 
 
 def codes(design):
     return sorted(i.code for i in design.validate())
+
+
+def errors(design):
+    return sorted(i.code for i in design.validate() if i.level == "error")
 
 
 def two_point_stick(d, a, b, layer=1, holes=True):
@@ -538,6 +545,222 @@ class HoleLinkTests(unittest.TestCase):
         d.get_hole(a, h1).offset = None
         self.assertIn("hole_link", codes(d))
 
+
+
+def edge_stick(d, a, b, layer=1, holes=False):
+    """Stick between two edge points given as (edge, distance-from-edge-start)."""
+    ids = []
+    for edge, t in (a, b):
+        pid = d.add_point(0, 0, edge=edge)
+        d._assign_point(pid, edge, t, keep_origin=False)
+        ids.append(pid)
+    sid = d.add_stick(ids[0], ids[1], layer)
+    if holes:
+        d.add_hole(sid, point=ids[0])
+        d.add_hole(sid, point=ids[1])
+    return sid, ids[0], ids[1]
+
+
+class LengthTests(unittest.TestCase):
+    def test_points_at_distance_on_perimeter(self):
+        pts = perimeter_points_at_distance(200, 100, (50, 0), 40)
+        self.assertEqual(sorted(round(xy[0]) for _e, _t, xy in pts), [10, 90])
+        corner = perimeter_points_at_distance(100, 100, (0, 0), 100)
+        xy = sorted(c[2] for c in corner)
+        self.assertEqual(xy, [(0.0, 100.0), (100.0, 0.0)])     # corners (0,100)/(100,0) once each
+        self.assertEqual(perimeter_points_at_distance(100, 100, (50, 50), 500), [])
+
+    def test_same_edge_keep_start(self):
+        d = FrameDesign(200, 100)
+        sid, a, b = edge_stick(d, ("bottom", 20), ("bottom", 120))
+        self.assertAlmostEqual(d.stick_length(sid), 112)
+        res = set_stick_length(d, sid, 62)
+        self.assertAlmostEqual(d.stick_length(sid), 62)
+        self.assertEqual(d.point_xy(a), (20, 0))               # start stays
+        self.assertAlmostEqual(d.point_xy(b)[0], 70)
+        self.assertEqual((res.point, res.new_point), (b, False))
+
+    def test_keep_end(self):
+        d = FrameDesign(200, 100)
+        sid, a, b = edge_stick(d, ("bottom", 20), ("bottom", 120))
+        d.add_hole(sid, offset=30)
+        set_stick_length(d, sid, 62, keep="end")
+        self.assertEqual(d.point_xy(b), (120, 0))
+        self.assertAlmostEqual(d.point_xy(a)[0], 70)
+        # offset hole keeps its distance from the fixed end (axis was 100 -> 50)
+        self.assertAlmostEqual(d.sticks[sid].holes[0].offset, -20)
+        self.assertIn("hole_outside", codes(d))                # flagged as usual
+
+    def test_goes_round_a_corner_to_nearest_solution(self):
+        d = FrameDesign(200, 100)
+        sid, a, b = edge_stick(d, ("bottom", 50), ("right", 60))
+        set_stick_length(d, sid, 152)                          # axis 140
+        self.assertEqual(d.points[b].edge, "bottom")           # 70 mm round the corner, not the top
+        self.assertAlmostEqual(d.point_xy(b)[0], 190)
+        self.assertAlmostEqual(d.stick_length(sid), 152)
+
+    def test_errors_leave_design_untouched(self):
+        d = FrameDesign(200, 100)
+        sid, a, b = edge_stick(d, ("bottom", 20), ("bottom", 120))
+        before = d.to_dict()
+        for bad, text in ((500, "No place"), (12, "more than"), (5, "more than"),
+                          (float("nan"), "finite"), ("abc", "number")):
+            with self.assertRaises(ValueError) as cm:
+                set_stick_length(d, sid, bad)
+            self.assertIn(text, str(cm.exception))
+            self.assertEqual(d.to_dict(), before)
+        self.assertEqual(set_stick_length(d, sid, 112.0).changed, False)
+        self.assertEqual(d.to_dict(), before)
+
+    def test_new_same_layer_collision_rejected(self):
+        d = FrameDesign(200, 100)
+        sid, a, b = edge_stick(d, ("bottom", 20), ("bottom", 60))
+        other, _, _ = edge_stick(d, ("bottom", 100), ("top", 100), layer=1)
+        before = d.to_dict()
+        with self.assertRaises(ValueError) as cm:
+            set_stick_length(d, sid, 150)                      # runs into the other stick
+        self.assertIn(other, str(cm.exception))
+        self.assertEqual(d.to_dict(), before)
+        d.sticks[other].layer = 2                              # other layer: fine
+        set_stick_length(d, sid, 150)
+        self.assertAlmostEqual(d.stick_length(sid), 150)
+
+    def test_pre_existing_overlap_does_not_block(self):
+        d = sample_design()
+        s7 = d.sticks["S7"]                                    # overlaps S4 on layer 2 already
+        self.assertTrue(d.overlapping_pairs())
+        L = d.stick_length("S7")
+        try:
+            set_stick_length(d, "S7", L - 3)
+        except ValueError as e:
+            self.assertNotIn("overlap", str(e))
+        else:
+            self.assertAlmostEqual(d.stick_length("S7"), L - 3)
+
+    def test_shared_end_point_gets_its_own_new_point(self):
+        d = FrameDesign(200, 100)
+        sid, a, b = edge_stick(d, ("bottom", 20), ("bottom", 120), holes=True)
+        other = d.add_stick(d.add_point(190, 0), b, 2)         # shares point b
+        d.add_hole(other, point=b)
+        n_points = len(d.points)
+        res = set_stick_length(d, sid, 62)
+        self.assertTrue(res.new_point)
+        self.assertEqual(len(d.points), n_points + 1)
+        self.assertEqual(d.point_xy(b), (120, 0))              # others not dragged along
+        self.assertEqual(d.sticks[sid].end, res.point)
+        self.assertEqual(d.sticks[other].end, b)
+        self.assertEqual([h.point for h in d.sticks[sid].holes], [a, res.point])
+        self.assertAlmostEqual(d.stick_length(sid), 62)
+
+    def test_point_tied_holes_follow(self):
+        d = FrameDesign(200, 100)
+        sid, a, b = edge_stick(d, ("bottom", 20), ("bottom", 120), holes=True)
+        set_stick_length(d, sid, 82)
+        self.assertEqual(errors(d), [])
+        self.assertAlmostEqual(d.hole_xy(sid, d.sticks[sid].holes[1])[0], 90)
+
+
+class DuplicateTests(unittest.TestCase):
+    def test_shifted_copy_with_new_points(self):
+        d = FrameDesign(200, 100)
+        d = FrameDesign(200, 80)
+        sid, a, b = edge_stick(d, ("bottom", 20), ("top", 20), holes=True)
+        n = len(d.points)
+        step = d.sticks[sid].width + 1
+        res = duplicate_stick(d, sid)
+        new = d.sticks[res.sid]
+        self.assertFalse(res.layer_changed)
+        self.assertEqual(len(d.points), n + 2)                 # always NEW points
+        self.assertNotIn(new.start, (a, b))
+        self.assertNotIn(new.end, (a, b))
+        self.assertAlmostEqual(abs(res.shift), step)
+        self.assertEqual(new.layer, d.sticks[sid].layer)
+        dx = d.point_xy(new.start)[0] - d.point_xy(a)[0]
+        self.assertAlmostEqual(abs(dx), step)
+        self.assertEqual([h.point for h in new.holes], [new.start, new.end])
+        self.assertEqual(errors(d), [])
+
+    def test_copy_holes_offset_and_link_become_offset(self):
+        d = FrameDesign(200, 100)
+        sid, a, b = edge_stick(d, ("bottom", 100), ("top", 100))
+        h_off = d.add_hole(sid, offset=30)
+        other = d.sticks[d.add_stick(d.add_point(0, 50, edge="left"), d.add_point(200, 50, edge="right"), 2)]
+        d.add_hole(other.id, offset=100)
+        hl = d.add_hole(sid, link=other.holes[0].id)
+        res = duplicate_stick(d, sid)
+        new = d.sticks[res.sid]
+        self.assertEqual(len(new.holes), 2)
+        self.assertTrue(all(h.point is None and h.link is None for h in new.holes))
+        self.assertAlmostEqual(sorted(h.offset for h in new.holes)[0], 30)
+        self.assertEqual(len(d.sticks[sid].holes), 2)          # source untouched
+        self.assertNotIn("duplicate_hole", codes(d))
+
+    def test_label_and_properties_copied(self):
+        d = FrameDesign(200, 100)
+        sid, a, b = edge_stick(d, ("bottom", 100), ("top", 100), layer=2)
+        d.sticks[sid].label = "Post"
+        d.sticks[sid].width = 8
+        res = duplicate_stick(d, sid)
+        new = d.sticks[res.sid]
+        self.assertEqual((new.layer, new.width, new.cap_radius), (2, 8, d.sticks[sid].cap_radius))
+        self.assertEqual(new.label, "Post copy")
+
+    def test_avoids_same_layer_neighbour_and_goes_other_direction(self):
+        d = FrameDesign(200, 100)
+        sid, a, b = edge_stick(d, ("bottom", 100), ("top", 100))
+        edge_stick(d, ("bottom", 111), ("top", 111))           # occupies the +1 step
+        res = duplicate_stick(d, sid)
+        self.assertFalse(res.layer_changed)
+        self.assertAlmostEqual(res.shift, -11.0)
+        res2 = duplicate_stick(d, sid)                         # now -11 taken: next free spot is -22 or +22
+        self.assertAlmostEqual(abs(res2.shift), 22.0)
+
+    def test_falls_back_to_next_layer_then_fails(self):
+        d = FrameDesign(20, 100)                               # too narrow for any shift
+        sid, a, b = edge_stick(d, ("bottom", 10), ("top", 10))
+        res = duplicate_stick(d, sid)
+        self.assertTrue(res.layer_changed)
+        self.assertEqual(d.sticks[res.sid].layer, 2)
+        self.assertEqual(d.point_xy(d.sticks[res.sid].start), (10, 0))
+        res = duplicate_stick(d, sid)                          # layer 2 taken -> 3
+        self.assertEqual(d.sticks[res.sid].layer, 3)
+        before = d.to_dict()
+        with self.assertRaises(ValueError):
+            duplicate_stick(d, sid)
+        self.assertEqual(d.to_dict(), before)
+
+    def test_diagonal_stays_inside_frame(self):
+        d = sample_design()
+        done = 0
+        for sid in list(d.sticks):
+            dd = copy_design(d)
+            try:
+                res = duplicate_stick(dd, sid)
+            except ValueError:
+                continue                                       # nothing free: allowed
+            done += 1
+            for pid in (dd.sticks[res.sid].start, dd.sticks[res.sid].end):
+                x, y = dd.point_xy(pid)
+                self.assertTrue(-1e-6 <= x <= dd.width + 1e-6 and -1e-6 <= y <= dd.height + 1e-6)
+            self.assertEqual(dd.points[dd.sticks[res.sid].start].edge in ("bottom", "right", "top", "left"), True)
+            self.assertEqual(len([c for c in codes(dd) if c == "collision"]),
+                             len([c for c in codes(d) if c == "collision"]))
+        self.assertGreater(done, 0)
+
+    def test_copy_never_longer_than_a_stick_can_be(self):
+        d = FrameDesign(120, 100)
+        sid, a, b = edge_stick(d, ("bottom", 60), ("left", 60))        # axis ~85, adjacent edges
+        res = duplicate_stick(d, sid)
+        self.assertLessEqual(d.axis(res.sid)[3], d.max_span(res.sid) + 1e-6)
+        self.assertEqual([c for c in errors(d) if c == "too_long"], [])
+
+    def test_unknown_stick(self):
+        with self.assertRaises(ValueError):
+            duplicate_stick(FrameDesign(100, 100), "S9")
+
+
+def copy_design(d):
+    return FrameDesign.from_dict(d.to_dict())
 
 
 if __name__ == "__main__":

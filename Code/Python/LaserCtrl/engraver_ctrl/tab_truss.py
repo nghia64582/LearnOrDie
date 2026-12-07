@@ -23,11 +23,13 @@ from engraver_ctrl.frame_core import (
     FrameDesign,
     Issue,
     default_origin,
+    duplicate_stick,
     limit_move,
     origins_for,
     point_in_convex,
     project_to_perimeter,
     sample_design,
+    set_stick_length,
 )
 
 LAYER_FILL = {1: "#cfe0f5", 2: "#ffd8a8", 3: "#c8ecc8"}
@@ -84,6 +86,14 @@ Sticks
   (R 6 on a 10 mm stick), so the cut length is axis + 12 mm and
   must be at most 104 mm (stock 114 minus both factory caps).
   Layers 1-3: sticks that cross must be on different layers.
+  Length (Properties): type the total length incl. caps, press Enter.
+    The end chosen in Keep stays; the other end slides along the
+    frame edge (round corners if needed) to the nearest place that
+    gives that length. A shared end gets its own new point. Refused
+    with a message if impossible or if it would overlap a stick.
+  Duplicate (button, or Ctrl+D on the canvas): copies the selected
+    stick with its holes, shifted along the edges in steps of
+    width + 1 mm to the nearest free spot, else onto the next layer.
   Dragging: sticks on the same layer cannot pass through each
     other. A dragged stick stops flush against the other (the
     blocker flashes red). Sticks already overlapping when the
@@ -117,6 +127,7 @@ class TrussTab(tk.Frame):
         self._pending: Optional[Tuple[float, float, Optional[str]]] = None
         self._drag = None
         self._blocked_ids: set = set()
+        self._length_busy = False
         self._blocked_job = None
         self._pan = None
         self._scale = 2.0
@@ -208,6 +219,7 @@ class TrussTab(tk.Frame):
         right.rowconfigure(1, weight=1)
         bar = ttk.Frame(right)
         bar.grid(row=0, column=0, sticky="ew", pady=(0, 4))
+        self.keep_var = tk.StringVar(value="Start")
         self.tool_var = tk.StringVar(value="select")
         self.tool_buttons = {}
         for key, text in TOOLS:
@@ -255,6 +267,8 @@ class TrussTab(tk.Frame):
         c.bind("<Button-5>", lambda e: self._zoom(e.x, e.y, 1 / 1.2))
         for seq, fn in (("<Control-z>", self.undo), ("<Control-Z>", self.redo),
                         ("<Control-y>", self.redo), ("<Delete>", self.delete_selection),
+                        ("<Control-d>", self.duplicate_selection),
+                        ("<Control-D>", self.duplicate_selection),
                         ("<Escape>", self._cancel_pending)):
             c.bind(seq, lambda _e, f=fn: (f(), "break")[1])
         self._on_tool_change()
@@ -884,11 +898,20 @@ class TrussTab(tk.Frame):
             f["width"] = entry("Width:", f"{s.width:g}", 3, 0)
             f["cap"] = entry("Cap R:", f"{s.cap_radius:g}", 3, 2)
             ang = math.degrees(math.atan2(u[1], u[0]))
-            ttk.Label(box, text=f"Length {d.stick_length(s.id):.1f} mm (max {d.usable_length:g}) · "
-                                f"axis {L:.1f} · angle {ang:.1f}°", wraplength=330).grid(
-                row=4, column=0, columnspan=4, sticky="w")
+            f["length"] = entry("Length:", f"{d.stick_length(s.id):.2f}".rstrip("0").rstrip("."),
+                                4, 0, width=9)
+            f["length"].bind("<Return>", lambda _e: self.apply_length())
+            f["length"].bind("<FocusOut>", lambda _e: self.apply_length())
+            ttk.Label(box, text="Keep:").grid(row=4, column=2, sticky="e", padx=(0, 4))
+            keep = ttk.Combobox(box, textvariable=self.keep_var, values=("Start", "End"),
+                                width=6, state="readonly")
+            keep.grid(row=4, column=3, sticky="w")
+            f["keep"] = keep
+            ttk.Label(box, text=f"mm incl. caps (max {d.usable_length:g}) · axis {L:.1f} · "
+                                f"angle {ang:.1f}°", wraplength=330).grid(
+                row=5, column=0, columnspan=4, sticky="w")
             holes = ttk.Frame(box)
-            holes.grid(row=5, column=0, columnspan=4, sticky="ew", pady=(2, 0))
+            holes.grid(row=6, column=0, columnspan=4, sticky="ew", pady=(2, 0))
             lb = tk.Listbox(holes, height=min(4, max(1, len(s.holes))), font=ui_font(SIZE_SM),
                             exportselection=False, activestyle="none")
             for h in s.holes:
@@ -899,7 +922,7 @@ class TrussTab(tk.Frame):
             lb.bind("<<ListboxSelect>>", lambda _e, lb=lb, s=s: self._select_hole_from_list(lb, s))
             self.hole_listbox = lb
             make_button(holes, "End holes", command=self.add_end_holes).pack(side="left", padx=(4, 0))
-            row = 6
+            row = 7
         elif sel[0] == "hole":
             s = d.sticks[sel[1]]
             h = d.get_hole(sel[1], sel[2])
@@ -925,12 +948,74 @@ class TrussTab(tk.Frame):
         btns.grid(row=row, column=0, columnspan=4, sticky="w", pady=(4, 0))
         self.btn_apply = make_button(btns, "Apply", command=self.apply_props)
         self.btn_apply.pack(side="left", padx=(0, 4))
-        make_button(btns, "Delete", command=self.delete_selection).pack(side="left")
+        make_button(btns, "Delete", command=self.delete_selection).pack(side="left", padx=(0, 4))
+        if sel[0] == "stick":
+            self.btn_duplicate = make_button(btns, "Duplicate", command=self.duplicate_selection)
+            self.btn_duplicate.pack(side="left")
 
     def _select_hole_from_list(self, lb, s):
         idx = lb.curselection()
         if idx:
             self.select(("hole", s.id, s.holes[idx[0]].id))
+
+    def apply_length(self):
+        """Length field (Enter / focus-out): move one end along the frame edge."""
+        sel = self.selection
+        entry = self.prop_fields.get("length")
+        if self._length_busy or entry is None or not sel or sel[0] != "stick" \
+                or not self._selection_valid(sel):
+            return
+        d = self.design
+        text = entry.get().strip()
+        try:
+            if text and abs(float(text) - d.stick_length(sel[1])) < 0.005:
+                return
+        except ValueError:
+            pass
+        before = d.to_dict()
+        keep = "end" if self.keep_var.get() == "End" else "start"
+        self._length_busy = True
+        try:
+            res = set_stick_length(d, sel[1], _num(text, "Length"), keep)
+        except ValueError as e:
+            self.status_var.set(f"Length not changed: {e}")
+            messagebox.showerror("Truss", f"Length not changed:\n{e}")
+            self.refresh()          # restore the old number in the field
+            return
+        finally:
+            self._length_busy = False
+        if res.changed:
+            self._undo.append(before)
+            if len(self._undo) > UNDO_LIMIT:
+                self._undo.pop(0)
+            self._redo.clear()
+            extra = " (own new end point)" if res.new_point else ""
+            self.status_var.set(f"{sel[1]} is now {res.length:.2f} mm{extra}.")
+        self.refresh()
+
+    def duplicate_selection(self):
+        """Duplicate the selected stick next to itself (button / Ctrl+D)."""
+        sel = self.selection
+        if not sel or sel[0] != "stick" or not self._selection_valid(sel):
+            return None
+        d = self.design
+        before = d.to_dict()
+        try:
+            res = duplicate_stick(d, sel[1])
+        except ValueError as e:
+            self.status_var.set(f"Not duplicated: {e}")
+            messagebox.showerror("Truss", f"Not duplicated:\n{e}")
+            return None
+        self._undo.append(before)
+        if len(self._undo) > UNDO_LIMIT:
+            self._undo.pop(0)
+        self._redo.clear()
+        self.selection = ("stick", res.sid)
+        where = (f"layer {d.sticks[res.sid].layer}, same spot" if res.layer_changed
+                 else f"shifted {res.shift:+g} mm")
+        self.status_var.set(f"Duplicated {sel[1]} as {res.sid} ({where}).")
+        self.refresh()
+        return res.sid
 
     def add_end_holes(self):
         sel = self.selection

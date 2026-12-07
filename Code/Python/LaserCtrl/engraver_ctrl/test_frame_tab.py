@@ -332,6 +332,98 @@ class FrameTabTests(unittest.TestCase):
         self.assertEqual(tab._blocked_ids, set())
         tab._on_release(None)
 
+    def _edge_stick(self, tab, a, b, layer=1):
+        d = tab.design
+        ids = []
+        for edge, t in (a, b):
+            pid = d.add_point(0, 0, edge=edge)
+            d._assign_point(pid, edge, t, keep_origin=False)
+            ids.append(pid)
+        sid = d.add_stick(ids[0], ids[1], layer)
+        tab.selection = ("stick", sid)
+        tab.refresh()
+        return sid, ids
+
+    def test_length_field_changes_stick_one_undo_step(self):
+        tab = self.make_tab()
+        d = tab.design
+        sid, (a, b) = self._edge_stick(tab, ("bottom", 20), ("bottom", 120))
+        entry = tab.prop_fields["length"]
+        self.assertEqual(entry.get(), "112")
+        n_undo = len(tab._undo)
+        entry.delete(0, "end")
+        entry.insert(0, "62")
+        tab.apply_length()
+        self.assertAlmostEqual(d.stick_length(sid), 62)
+        self.assertEqual(d.point_xy(a), (20, 0))
+        self.assertEqual(len(tab._undo), n_undo + 1)
+        self.assertEqual(tab.prop_fields["length"].get(), "62")
+        tab.undo()
+        self.assertAlmostEqual(tab.design.stick_length(sid), 112)
+
+    def test_length_field_keep_end(self):
+        tab = self.make_tab()
+        sid, (a, b) = self._edge_stick(tab, ("bottom", 20), ("bottom", 120))
+        tab.keep_var.set("End")
+        e = tab.prop_fields["length"]
+        e.delete(0, "end")
+        e.insert(0, "62")
+        tab.apply_length()
+        self.assertEqual(tab.design.point_xy(b), (120, 0))
+        self.assertAlmostEqual(tab.design.point_xy(a)[0], 70)
+
+    def test_length_field_error_keeps_geometry(self):
+        tab = self.make_tab()
+        sid, (a, b) = self._edge_stick(tab, ("bottom", 20), ("bottom", 120))
+        before = tab.design.to_dict()
+        n_undo = len(tab._undo)
+        for bad in ("9999", "abc", "5"):
+            e = tab.prop_fields["length"]
+            e.delete(0, "end")
+            e.insert(0, bad)
+            with mock.patch("engraver_ctrl.tab_truss.messagebox.showerror") as err:
+                tab.apply_length()
+            self.assertTrue(err.called, bad)
+            self.assertEqual(tab.design.to_dict(), before)
+            self.assertEqual(tab.prop_fields["length"].get(), "112")   # old value restored
+        self.assertEqual(len(tab._undo), n_undo)
+        self.assertIn("not changed", tab.status_var.get())
+
+    def test_duplicate_button_and_ctrl_d(self):
+        tab = self.make_tab()
+        sid, (a, b) = self._edge_stick(tab, ("bottom", 100), ("top", 100))
+        d = tab.design
+        n = len(d.sticks)
+        n_undo = len(tab._undo)
+        tab.btn_duplicate.invoke()
+        self.assertEqual(len(d.sticks), n + 1)
+        self.assertEqual(len(tab._undo), n_undo + 1)
+        new = tab.selection
+        self.assertEqual(new[0], "stick")
+        self.assertNotEqual(new[1], sid)
+        # Ctrl+D on the canvas duplicates the (now selected) copy again
+        tab.canvas.focus_force()
+        tab.canvas.event_generate("<Control-d>")
+        self.root.update()
+        self.assertEqual(len(tab.design.sticks), n + 2)
+        self.assertEqual(len(tab._undo), n_undo + 2)
+        tab.undo()
+        self.assertEqual(len(tab.design.sticks), n + 1)
+
+    def test_duplicate_failure_reports(self):
+        tab = self.make_tab()
+        tab.design.width = 20
+        sid, _ = self._edge_stick(tab, ("bottom", 10), ("top", 10))
+        for _i in range(2):
+            tab.selection = ("stick", sid)
+            tab.duplicate_selection()
+        tab.selection = ("stick", sid)
+        before = tab.design.to_dict()
+        with mock.patch("engraver_ctrl.tab_truss.messagebox.showerror") as err:
+            self.assertIsNone(tab.duplicate_selection())
+        self.assertTrue(err.called)
+        self.assertEqual(tab.design.to_dict(), before)
+
 
 if __name__ == "__main__":
     unittest.main()

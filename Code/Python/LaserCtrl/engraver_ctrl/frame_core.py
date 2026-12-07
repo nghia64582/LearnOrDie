@@ -463,6 +463,9 @@ class FrameDesign:
         u = ((b[0] - a[0]) / d, (b[1] - a[1]) / d) if d > 1e-12 else (1.0, 0.0)
         return a, b, u, d
 
+    def axis_len_between(self, p: str, q: str) -> float:
+        return _dist(self.point_xy(p), self.point_xy(q))
+
     def stick_length(self, sid: str) -> float:
         """Cut piece length: axis + both caps."""
         return self.axis(sid)[3] + 2.0 * self.sticks[sid].cap_radius
@@ -1180,6 +1183,248 @@ def limit_move(design: "FrameDesign", target: Dict[str, Tuple[str, float]],
         for pid, (edge, off, origin) in saved.items():
             pt = design.points[pid]
             pt.edge, pt.offset, pt.origin = edge, off, origin
+
+
+# ---------------------------------------------------------------------------
+# Stick length editing and duplication
+# ---------------------------------------------------------------------------
+
+DUPLICATE_GAP = 1.0     # mm between a stick and its copy (step = width + gap)
+
+
+@dataclass
+class LengthResult:
+    sid: str
+    point: str              # the end point that now defines the length
+    new_point: bool         # True: the old end was shared, so a new point was made
+    length: float           # resulting total length (incl. caps)
+    changed: bool = True
+
+
+@dataclass
+class DuplicateResult:
+    sid: str
+    layer_changed: bool     # no free spot on the layer: copy sits on the same spot
+    shift: float            # signed mm along the edges (0 when layer_changed)
+
+
+def _edge_segment(width: float, height: float, edge: str) -> Tuple[Vec, Vec]:
+    """Edge as a segment running in the direction of increasing t."""
+    W, H = float(width), float(height)
+    return {"bottom": ((0.0, 0.0), (W, 0.0)), "right": ((W, 0.0), (W, H)),
+            "top": ((0.0, H), (W, H)), "left": ((0.0, 0.0), (0.0, H))}[edge]
+
+
+def perimeter_points_at_distance(width: float, height: float, centre: Vec,
+                                 dist: float) -> List[Tuple[str, float, Vec]]:
+    """Frame-perimeter points exactly ``dist`` from ``centre``: (edge, t, xy)."""
+    out: List[Tuple[str, float, Vec]] = []
+    for edge in EDGES:
+        a, b = _edge_segment(width, height, edge)
+        d = (b[0] - a[0], b[1] - a[1])
+        L = math.hypot(*d)
+        f = (a[0] - centre[0], a[1] - centre[1])
+        qa = _dot(d, d)
+        qb = 2.0 * _dot(f, d)
+        qc = _dot(f, f) - dist * dist
+        disc = qb * qb - 4.0 * qa * qc
+        if disc < 0:
+            continue
+        r = math.sqrt(disc)
+        for u in ((-qb - r) / (2 * qa), (-qb + r) / (2 * qa)):
+            if -1e-9 <= u <= 1 + 1e-9:
+                u = max(0.0, min(1.0, u))
+                xy = (a[0] + d[0] * u, a[1] + d[1] * u)
+                if not any(_dist(xy, o[2]) < 1e-6 for o in out):   # corners: keep once
+                    out.append((edge, u * L, xy))
+    return out
+
+
+def _snapshot(design: "FrameDesign"):
+    return copy.deepcopy(design.points), copy.deepcopy(design.sticks)
+
+
+def _restore(design: "FrameDesign", snap) -> None:
+    design.points, design.sticks = copy.deepcopy(snap[0]), copy.deepcopy(snap[1])
+
+
+def set_stick_length(design: "FrameDesign", sid: str, length: float,
+                     keep: str = "start") -> LengthResult:
+    """Give a stick a new total length (axis + 2 caps) by moving ONE end point
+    along the frame perimeter. ``keep`` is the end that stays fixed.
+
+    The moving end goes to the perimeter position that is exactly the right
+    distance from the fixed end and nearest (shortest way round the frame,
+    corners included) to where it is now.
+
+    * If the moving end point is also used by other sticks or by other
+      sticks' holes, this stick gets its own new point and the others stay
+      where they are; this stick's holes tied to the old point follow.
+    * Offset holes: with keep="start" they keep their offset from the start;
+      with keep="end" they keep their distance from the fixed end.
+    * Errors (ValueError, design left unchanged): length not above the two
+      caps, nowhere on the perimeter at that distance, or a NEW same-layer
+      overlap (pairs overlapping before the edit are not counted).
+    """
+    if sid not in design.sticks:
+        raise ValueError(f"Unknown stick {sid}")
+    if keep not in ("start", "end"):
+        raise ValueError("keep must be 'start' or 'end'")
+    st = design.sticks[sid]
+    try:
+        length = float(length)
+    except (TypeError, ValueError):
+        raise ValueError("Length must be a number")
+    if not math.isfinite(length):
+        raise ValueError("Length must be a finite number")
+    axis_new = length - 2.0 * st.cap_radius
+    if axis_new <= 1e-6:
+        raise ValueError(f"Length must be more than {2 * st.cap_radius:g} mm (the two caps)")
+    fixed, move = (st.start, st.end) if keep == "start" else (st.end, st.start)
+    axis_old = design.axis(sid)[3]
+    if abs(axis_new - axis_old) < 1e-6:
+        return LengthResult(sid, move, False, design.stick_length(sid), changed=False)
+    W, H = design.width, design.height
+    cands = perimeter_points_at_distance(W, H, design.point_xy(fixed), axis_new)
+    if not cands:
+        raise ValueError(f"No place on the frame edge is {length:g} mm long from {fixed}")
+    P = 2.0 * (W + H)
+    here = perimeter_param(W, H, *design.point_state(move))
+    edge, t, _ = min(cands, key=lambda c: abs(_path_delta(P, here, perimeter_param(W, H, c[0], c[1]))))
+
+    ignore = design.overlapping_pairs([sid])
+    snap = _snapshot(design)
+    users_sticks, users_holes = design.point_users(move)
+    shared = any(x != sid for x in users_sticks) or any(x != sid for x, _ in users_holes)
+    new_point = False
+    try:
+        if shared:
+            pid = design.add_point(*design.point_xy(move), edge=edge)
+            design._assign_point(pid, edge, t, keep_origin=False)
+            if keep == "start":
+                st.end = pid
+            else:
+                st.start = pid
+            for h in st.holes:
+                if h.point == move:
+                    h.point = pid
+            new_point = True
+        else:
+            pid = move
+            design._assign_point(pid, edge, t, keep_origin=True)
+        if keep == "end":
+            for h in st.holes:
+                if h.offset is not None:
+                    h.offset += axis_new - axis_old
+        hits = _stick_hits(design, [sid], ignore)
+        if hits:
+            others = sorted({o for pair in hits for o in pair if o != sid})
+            raise ValueError(f"{length:g} mm would make {sid} overlap {', '.join(others)} "
+                             f"on layer {st.layer}")
+    except Exception:
+        _restore(design, snap)
+        raise
+    return LengthResult(sid, pid, new_point, design.stick_length(sid))
+
+
+def duplicate_stick(design: "FrameDesign", sid: str, gap: float = DUPLICATE_GAP) -> DuplicateResult:
+    """Copy a stick (layer, size, holes) and place the copy next to it.
+
+    Both end points of the copy are NEW edge points, each moved along its own
+    edge (increasing t: +X on bottom/top, +Y on left/right) by the same
+    signed distance. Distances are tried in steps of (width + gap) mm,
+    +1 step, -1 step, +2, -2, ... and the first position that stays on the
+    frame, stays no longer than a stick can be (ends on adjacent edges make
+    the copy a little different in length) and does not overlap any stick on
+    the same layer wins. If there is
+    none, the copy goes on exactly the same spot on the next free layer.
+    Raises ValueError (design unchanged) when neither works.
+
+    Holes: offset holes are copied; holes tied to the stick's end points are
+    tied to the copy's new points; anything else (holes tied to other
+    points, linked holes) becomes an offset hole at the same distance along
+    the stick.
+    """
+    if sid not in design.sticks:
+        raise ValueError(f"Unknown stick {sid}")
+    src = design.sticks[sid]
+    step = src.width + float(gap)
+    axis_src = design.axis(sid)[3]
+    axis_limit = design.usable_length - 2.0 * src.cap_radius
+    sa, sb = design.point_state(src.start), design.point_state(src.end)
+
+    def free(layer: int, a: Tuple[str, float], b: Tuple[str, float]) -> bool:
+        tmp = FrameDesign(design.width, design.height)
+        tmp.points["a"] = Point("a", a[0], a[1], default_origin(a[0]))
+        tmp.points["b"] = Point("b", b[0], b[1], default_origin(b[0]))
+        axis = tmp.axis_len_between("a", "b")
+        if axis < 1e-6 or axis > max(axis_limit, axis_src + 1e-6):
+            return False                  # degenerate, or longer than a stick can be
+        tmp.sticks["x"] = Stick("x", "a", "b", layer, src.width, src.cap_radius)
+        poly = tmp.stick_polygon("x")
+        for oid, o in design.sticks.items():
+            if o.layer != layer:
+                continue
+            q = design.stick_polygon(oid)
+            if _bbox_near(poly, q, 0.0) and convex_overlap_depth(poly, q) > COLLISION_DEPTH:
+                return False
+        return True
+
+    def moved(state, delta):
+        edge, t = state
+        t2 = t + delta
+        if t2 < -1e-9 or t2 > design.edge_length(edge) + 1e-9:
+            return None
+        return (edge, max(0.0, min(design.edge_length(edge), t2)))
+
+    plan = None
+    longest = max(design.width, design.height)
+    for k in range(1, int(longest // step) + 2):
+        for sign in (1, -1):
+            delta = sign * k * step
+            a, b = moved(sa, delta), moved(sb, delta)
+            if a and b and free(src.layer, a, b):
+                plan = (src.layer, a, b, delta)
+                break
+        if plan:
+            break
+    layer_changed = False
+    if plan is None:
+        order = [l for l in LAYERS if l != src.layer]
+        order.sort(key=lambda l: (l < src.layer, l))      # next layer up first
+        for layer in order:
+            if free(layer, sa, sb):
+                plan = (layer, sa, sb, 0.0)
+                layer_changed = True
+                break
+    if plan is None:
+        raise ValueError("No free spot for a copy: every nearby position and layer is occupied")
+    layer, a, b, delta = plan
+    snap = _snapshot(design)
+    try:
+        pa = design.add_point(0, 0, edge=a[0])
+        design._assign_point(pa, a[0], a[1], keep_origin=False)
+        pb = design.add_point(0, 0, edge=b[0])
+        design._assign_point(pb, b[0], b[1], keep_origin=False)
+        label = f"{src.label} copy" if src.label else ""
+        new = design.add_stick(pa, pb, layer, src.width, src.cap_radius, label)
+        for h in src.holes:
+            if h.point is not None and h.point == src.start:
+                design.add_hole(new, point=pa, diameter=h.diameter)
+            elif h.point is not None and h.point == src.end:
+                design.add_hole(new, point=pb, diameter=h.diameter)
+            elif h.offset is not None and h.point is None and h.link is None:
+                design.add_hole(new, offset=h.offset, diameter=h.diameter)
+            else:
+                try:
+                    along = design.hole_local(sid, h)[0]
+                except ValueError:
+                    continue
+                design.add_hole(new, offset=along, diameter=h.diameter)
+    except Exception:
+        _restore(design, snap)
+        raise
+    return DuplicateResult(new, layer_changed, delta)
 
 
 # ---------------------------------------------------------------------------
