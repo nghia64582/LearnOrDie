@@ -30,6 +30,7 @@ from engraver_ctrl.frame_core import (
     project_to_perimeter,
     sample_design,
     set_stick_length,
+    split_stick,
 )
 
 LAYER_FILL = {1: "#cfe0f5", 2: "#ffd8a8", 3: "#c8ecc8"}
@@ -45,6 +46,7 @@ FRAME_COLOR = "#555555"
 HELP_POPUP_SIZE = "560x420"
 PICK_PX = 8.0
 UNDO_LIMIT = 200
+END_CHOICES = ("round/round", "round/flat", "flat/round", "flat/flat")
 TOOLS = (("select", "Select"), ("point", "Point"), ("stick", "Stick"),
          ("hole", "Hole"), ("delete", "Delete"))
 TOOL_HINTS = {
@@ -94,6 +96,13 @@ Sticks
   Duplicate (button, or Ctrl+D on the canvas): copies the selected
     stick with its holes, shifted along the edges in steps of
     width + 1 mm to the nearest free spot, else onto the next layer.
+  Split (Properties): cuts a long stick into pieces of at most Max mm
+    (0-100, 100-200, ... along the stick; the last piece takes the rest,
+    at least Splice/2). Joints are flat butt cuts; a round-ended splice of
+    Splice mm sits over each joint on the next layer (L1->L2, L2->L3 or
+    L1, L3->L2) with 1 or 2 pinned holes per side (2 = stiff joint).
+    Pieces keep the stick's two frame points, so they move together.
+  Ends: round (cap R) or flat (straight cut, adds no length).
   Dragging: sticks on the same layer cannot pass through each
     other. A dragged stick stops flush against the other (the
     blocker flashes red). Sticks already overlapping when the
@@ -220,6 +229,9 @@ class TrussTab(tk.Frame):
         bar = ttk.Frame(right)
         bar.grid(row=0, column=0, sticky="ew", pady=(0, 4))
         self.keep_var = tk.StringVar(value="Start")
+        self.split_max_var = tk.StringVar(value="100")
+        self.splice_len_var = tk.StringVar(value="40")
+        self.splice_holes_var = tk.StringVar(value="1")
         self.tool_var = tk.StringVar(value="select")
         self.tool_buttons = {}
         for key, text in TOOLS:
@@ -907,11 +919,30 @@ class TrussTab(tk.Frame):
                                 width=6, state="readonly")
             keep.grid(row=4, column=3, sticky="w")
             f["keep"] = keep
-            ttk.Label(box, text=f"mm incl. caps (max {d.usable_length:g}) · axis {L:.1f} · "
-                                f"angle {ang:.1f}°", wraplength=330).grid(
-                row=5, column=0, columnspan=4, sticky="w")
+            info = (f"mm incl. caps (max {d.usable_length:g}) · axis {L:.1f} · "
+                    f"angle {ang:.1f}°")
+            pr = d.piece_range(s.id)
+            if pr is not None:
+                f["length"].configure(state="disabled")
+                info += f" · piece {pr[0]:g} to {pr[1]:g} of {pr[2]:.1f} mm ({s.start}→{s.end})"
+            ttk.Label(box, text=info, wraplength=330).grid(row=5, column=0, columnspan=4, sticky="w")
+            f["ends"] = combo("Ends:", "/".join(s.ends), END_CHOICES, 6, 0, width=11)
+            split = ttk.Frame(box)
+            split.grid(row=7, column=0, columnspan=4, sticky="w", pady=(2, 0))
+            for text, var, w in (("Max", self.split_max_var, 5), ("Splice", self.splice_len_var, 4)):
+                ttk.Label(split, text=f"{text}:").pack(side="left", padx=(0, 2))
+                e = ttk.Entry(split, textvariable=var, width=w)
+                e.pack(side="left", padx=(0, 4))
+                f["split_" + text.lower()] = e
+            ttk.Label(split, text="Holes/side:").pack(side="left", padx=(0, 2))
+            hs = ttk.Combobox(split, textvariable=self.splice_holes_var, values=("1", "2"),
+                              width=2, state="readonly")
+            hs.pack(side="left", padx=(0, 4))
+            f["split_holes"] = hs
+            self.btn_split = make_button(split, "Split", command=self.split_selection)
+            self.btn_split.pack(side="left")
             holes = ttk.Frame(box)
-            holes.grid(row=6, column=0, columnspan=4, sticky="ew", pady=(2, 0))
+            holes.grid(row=8, column=0, columnspan=4, sticky="ew", pady=(2, 0))
             lb = tk.Listbox(holes, height=min(4, max(1, len(s.holes))), font=ui_font(SIZE_SM),
                             exportselection=False, activestyle="none")
             for h in s.holes:
@@ -922,7 +953,7 @@ class TrussTab(tk.Frame):
             lb.bind("<<ListboxSelect>>", lambda _e, lb=lb, s=s: self._select_hole_from_list(lb, s))
             self.hole_listbox = lb
             make_button(holes, "End holes", command=self.add_end_holes).pack(side="left", padx=(4, 0))
-            row = 7
+            row = 9
         elif sel[0] == "hole":
             s = d.sticks[sel[1]]
             h = d.get_hole(sel[1], sel[2])
@@ -993,6 +1024,34 @@ class TrussTab(tk.Frame):
             self.status_var.set(f"{sel[1]} is now {res.length:.2f} mm{extra}.")
         self.refresh()
 
+    def split_selection(self):
+        """Split button: cut the selected stick into pieces + splices."""
+        sel = self.selection
+        if not sel or sel[0] != "stick" or not self._selection_valid(sel):
+            return None
+        d = self.design
+        before = d.to_dict()
+        try:
+            res = split_stick(d, sel[1], _num(self.split_max_var.get(), "Max length"),
+                              _num(self.splice_len_var.get(), "Splice length"),
+                              int(self.splice_holes_var.get() or 1))
+        except ValueError as e:
+            self.status_var.set(f"Not split: {e}")
+            messagebox.showerror("Truss", f"Not split:\n{e}")
+            return None
+        self._undo.append(before)
+        if len(self._undo) > UNDO_LIMIT:
+            self._undo.pop(0)
+        self._redo.clear()
+        self.selection = ("stick", res.pieces[0])
+        msg = (f"Split {sel[1]} into {', '.join(res.pieces)} + splice "
+               f"{', '.join(res.splices)} (joints at {', '.join(f'{j:g}' for j in res.joints)} mm).")
+        self.status_var.set(msg + (" " + res.warnings[0] if res.warnings else ""))
+        self.refresh()
+        if res.warnings:
+            messagebox.showwarning("Truss", "Split done, but:\n" + "\n".join(res.warnings))
+        return res
+
     def duplicate_selection(self):
         """Duplicate the selected stick next to itself (button / Ctrl+D)."""
         sel = self.selection
@@ -1051,6 +1110,10 @@ class TrussTab(tk.Frame):
                 cap = _num(f["cap"].get(), "Cap R")
                 if width <= 0 or cap <= 0:
                     raise ValueError("Width and cap radius must be positive")
+                ends = f["ends"].var.get().split("/")
+                if len(ends) != 2 or any(e not in ("round", "flat") for e in ends):
+                    raise ValueError("Ends must be round or flat")
+                s.ends = ends
                 s.label = f["label"].get().strip()
                 s.layer = int(f["layer"].var.get())
                 s.start, s.end, s.width, s.cap_radius = start, end, width, cap

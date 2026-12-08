@@ -21,9 +21,17 @@ Model
   pin that is not a frame point — used when the pin sits inside the
   frame). Holes of different sticks at the same position form a pin.
 
-JSON: ``{"schema": "laserctrl.stick_frame", "version": 2, ...}`` - see
+Stick ends are ``round`` (cap of radius R around the end point) or
+``flat`` (straight cut through the end point). A stick can also be a
+*piece* of a longer line (after Split): it keeps the line's two frame
+points as start/end and only covers ``span`` = [s0, s1] mm of it, measured
+on the line's total length from its start outer end (s1 = None: to the
+line end). Pieces and splices of one line therefore move together.
+
+JSON: ``{"schema": "laserctrl.stick_frame", "version": 3, ...}`` - see
 ``FrameDesign.to_dict``. Loaders accept any version <= SCHEMA_VERSION;
-version 1 files are migrated (off-edge points are projected).
+version 1 files are migrated (off-edge points are projected); v1/v2
+sticks get round ends and no span.
 """
 
 from __future__ import annotations
@@ -35,7 +43,7 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence, Tuple
 
 SCHEMA_NAME = "laserctrl.stick_frame"
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 DEFAULT_STOCK_LENGTH = 114.0
 DEFAULT_WIDTH = 10.0
@@ -48,6 +56,8 @@ MIN_CLEARANCE = 1.0     # same-layer sticks closer than this -> warning
 COLLISION_DEPTH = 0.01  # overlap deeper than this -> collision error
 HOLE_WALL = 1.0         # min wood between hole edge and stick edge/end
 ARC_SEGMENTS = 10
+END_SHAPES = ("round", "flat")
+BUTT_TOL = 0.05         # pieces of one line meeting within this are butted (touching is fine)
 
 EDGES = ("bottom", "right", "top", "left")
 EDGE_SNAP = 1.0         # mm grid when adding / dragging a point along an edge
@@ -92,6 +102,15 @@ class Stick:
     cap_radius: float = DEFAULT_CAP_RADIUS
     holes: List[Hole] = field(default_factory=list)
     label: str = ""
+    ends: List[str] = field(default_factory=lambda: ["round", "round"])   # start, end
+    # piece of a split line: [s0, s1 or None] on the line's total length,
+    # and the line's outer extension [e0, e1] beyond its start/end points
+    span: Optional[List[Optional[float]]] = None
+    line_ext: Optional[List[float]] = None
+
+    @property
+    def is_piece(self) -> bool:
+        return self.span is not None
 
 
 @dataclass
@@ -455,27 +474,61 @@ class FrameDesign:
         if prune:
             self.prune_points()
 
-    def axis(self, sid: str) -> Tuple[Vec, Vec, Vec, float]:
-        """(start, end, unit direction, axis length) of a stick."""
+    def line_axis(self, sid: str) -> Tuple[Vec, Vec, Vec, float]:
+        """(start point, end point, unit direction, distance) of the line
+        through the stick's two frame points."""
         s = self.sticks[sid]
         a, b = self.point_xy(s.start), self.point_xy(s.end)
         d = _dist(a, b)
         u = ((b[0] - a[0]) / d, (b[1] - a[1]) / d) if d > 1e-12 else (1.0, 0.0)
         return a, b, u, d
 
+    def end_ext(self, sid: str) -> Tuple[float, float]:
+        """How far each physical end reaches past the axis end (R or 0)."""
+        s = self.sticks[sid]
+        return tuple(s.cap_radius if e == "round" else 0.0 for e in s.ends)
+
+    def piece_range(self, sid: str) -> Optional[Tuple[float, float, float]]:
+        """(s0, s1, line total) of a split piece, None for a whole stick."""
+        s = self.sticks[sid]
+        if s.span is None:
+            return None
+        e0, e1 = s.line_ext or (s.cap_radius, s.cap_radius)
+        total = self.line_axis(sid)[3] + e0 + e1
+        s1 = total if s.span[1] is None else float(s.span[1])
+        return float(s.span[0]), s1, total
+
+    def axis(self, sid: str) -> Tuple[Vec, Vec, Vec, float]:
+        """(start, end, unit direction, axis length) of a stick. The axis
+        ends are the cap centres (round end) or the end faces (flat end);
+        holes are measured from the start one."""
+        s = self.sticks[sid]
+        A, B, u, D = self.line_axis(sid)
+        if s.span is None:
+            return A, B, u, D
+        s0, s1, _ = self.piece_range(sid)
+        e0 = (s.line_ext or (s.cap_radius, s.cap_radius))[0]
+        x0, x1 = s0 - e0, s1 - e0
+        k0, k1 = self.end_ext(sid)
+        ta = x0 + k0
+        L = max(0.0, (x1 - k1) - ta)
+        a = (A[0] + u[0] * ta, A[1] + u[1] * ta)
+        b = (a[0] + u[0] * L, a[1] + u[1] * L)
+        return a, b, u, L
+
     def axis_len_between(self, p: str, q: str) -> float:
         return _dist(self.point_xy(p), self.point_xy(q))
 
     def stick_length(self, sid: str) -> float:
-        """Cut piece length: axis + both caps."""
-        return self.axis(sid)[3] + 2.0 * self.sticks[sid].cap_radius
+        """Physical length: axis + both end extensions (R for round, 0 for flat)."""
+        return self.axis(sid)[3] + sum(self.end_ext(sid))
 
     @property
     def usable_length(self) -> float:
         return self.stock_length - DEFAULT_WIDTH
 
     def max_span(self, sid: str) -> float:
-        return self.usable_length - 2.0 * self.sticks[sid].cap_radius
+        return self.usable_length - sum(self.end_ext(sid))
 
     def stick_polygon(self, sid: str, segments: int = ARC_SEGMENTS) -> List[Vec]:
         """Convex outline: body of width W, caps of radius R around start/end
@@ -495,9 +548,24 @@ class FrameDesign:
                 pts.append((c[0] + R * (cx * u[0] + sn * n[0]),
                             c[1] + R * (cx * u[1] + sn * n[1])))
 
-        arc(b, -alpha, alpha)                       # end cap, -n side to +n side
-        arc(a, math.pi - alpha, math.pi + alpha)    # start cap, +n side to -n side
+        e0, e1 = s.ends
+        if e1 == "round":
+            arc(b, -alpha, alpha)                       # end cap, -n side to +n side
+        else:
+            pts += [(b[0] - h * n[0], b[1] - h * n[1]), (b[0] + h * n[0], b[1] + h * n[1])]
+        if e0 == "round":
+            arc(a, math.pi - alpha, math.pi + alpha)    # start cap, +n side to -n side
+        else:
+            pts += [(a[0] + h * n[0], a[1] + h * n[1]), (a[0] - h * n[0], a[1] - h * n[1])]
         return pts
+
+    def butted(self, a: str, b: str) -> bool:
+        """Two pieces of the same line that meet end to end (flat faces)."""
+        sa, sb = self.sticks[a], self.sticks[b]
+        if not (sa.is_piece and sb.is_piece) or (sa.start, sa.end) != (sb.start, sb.end):
+            return False
+        ra, rb = self.piece_range(a), self.piece_range(b)
+        return abs(ra[1] - rb[0]) <= BUTT_TOL or abs(rb[1] - ra[0]) <= BUTT_TOL
 
     # ---- holes --------------------------------------------------------
     def add_hole(self, sid: str, offset: Optional[float] = None, point: Optional[str] = None,
@@ -719,10 +787,21 @@ class FrameDesign:
                 continue
             if s.layer not in LAYERS:
                 E("layer", f"{s.id}: layer {s.layer} not in {LAYERS}", ref)
-            _, _, _, d = self.axis(s.id)
-            if d < 1e-6:
+            if self.line_axis(s.id)[3] < 1e-6:
                 E("zero_length", f"{s.id}: start and end are the same place", ref)
                 continue
+            if any(e not in END_SHAPES for e in s.ends):
+                E("end_shape", f"{s.id}: end shapes must be round or flat", ref)
+                continue
+            _, _, _, d = self.axis(s.id)
+            if s.is_piece:
+                s0, s1, total = self.piece_range(s.id)
+                if s1 - s0 < sum(self.end_ext(s.id)) - 1e-6 or s1 - s0 < 1e-6:
+                    E("piece_short", f"{s.id}: piece {s0:g}-{s1:g} mm is too short for its ends", ref)
+                    continue
+                if s0 < -1e-6 or s1 > total + 1e-6:
+                    E("piece_outside", f"{s.id}: piece {s0:g}-{s1:g} mm runs past the line "
+                                       f"(0-{total:.1f} mm)", ref)
             polys[s.id] = self.stick_polygon(s.id)
             L = self.stick_length(s.id)
             if L > self.usable_length + 1e-6:
@@ -741,8 +820,9 @@ class FrameDesign:
                 ts.append((t, h))
                 r = h.radius
                 # along the axis: hole centre should sit within the cap centres
-                end_gap = min(t, d - t)          # <0: beyond a cap centre
-                to_end = end_gap + s.cap_radius  # hole centre -> physical end
+                k0, k1 = self.end_ext(s.id)
+                end_gap = min(t, d - t)          # <0: beyond a cap centre / end face
+                to_end = min(t + k0, d - t + k1) # hole centre -> physical end
                 if to_end - r < HOLE_WALL - 1e-9:
                     E("hole_outside", f"{s.id}/{h.id}: hole is {to_end:.1f} mm from the stick end "
                                       f"(min {r + HOLE_WALL:g})", href)
@@ -779,6 +859,10 @@ class FrameDesign:
                     continue
                 depth = convex_overlap_depth(P, Q)
                 refs = [("stick", a.id), ("stick", b.id)]
+                if self.butted(a.id, b.id):
+                    if depth > COLLISION_DEPTH + BUTT_TOL:
+                        E("collision", f"{a.id} and {b.id} overlap on layer {a.layer}", refs)
+                    continue                     # butt joint: touching is the point
                 if depth > COLLISION_DEPTH:
                     E("collision", f"{a.id} and {b.id} overlap on layer {a.layer}", refs)
                 else:
@@ -841,15 +925,16 @@ class FrameDesign:
 
     # ---- Small parts export --------------------------------------------
     def to_parts(self):
-        """One Small parts piece per stick (both caps rounded, holes from the
-        bottom end = start cap)."""
+        """One Small parts piece per stick (round ends -> rounded cap, flat ends
+        -> straight cut; holes from the start end)."""
         from engraver_ctrl.cut_plan_builder import Part
         parts = []
         for s in self.sticks.values():
-            R = s.cap_radius
-            holes = sorted(round(self.hole_local(s.id, h)[0] + R, 3) for h in s.holes)
-            parts.append(Part(length=round(self.stick_length(s.id), 3), is_cut_down=True,
-                              is_cut_up=True, hole_centers=holes, label=s.label or s.id, qty=1))
+            k0 = self.end_ext(s.id)[0]
+            holes = sorted(round(self.hole_local(s.id, h)[0] + k0, 3) for h in s.holes)
+            parts.append(Part(length=round(self.stick_length(s.id), 3),
+                              is_cut_down=s.ends[0] == "round", is_cut_up=s.ends[1] == "round",
+                              hole_centers=holes, label=s.label or s.id, qty=1))
         return parts
 
     # ---- JSON ---------------------------------------------------------
@@ -869,6 +954,8 @@ class FrameDesign:
                 {
                     "id": s.id, "label": s.label, "start": s.start, "end": s.end,
                     "layer": s.layer, "width": s.width, "cap_radius": s.cap_radius,
+                    "ends": list(s.ends),
+                    **({"span": list(s.span), "line_ext": list(s.line_ext)} if s.span is not None else {}),
                     "holes": [_hole_dict(h) for h in s.holes],
                 }
                 for s in self.sticks.values()
@@ -903,6 +990,18 @@ class FrameDesign:
             st = Stick(sid, s["start"], s["end"], int(s.get("layer", 1)),
                        float(s.get("width", DEFAULT_WIDTH)),
                        float(s.get("cap_radius", DEFAULT_CAP_RADIUS)), [], s.get("label", ""))
+            ends = s.get("ends", ["round", "round"])
+            if not isinstance(ends, (list, tuple)) or len(ends) != 2 or \
+                    any(e not in END_SHAPES for e in ends):
+                raise ValueError(f"Stick {sid}: ends must be two of {END_SHAPES}")
+            st.ends = [str(e) for e in ends]
+            if s.get("span") is not None:
+                sp = s["span"]
+                if not isinstance(sp, (list, tuple)) or len(sp) != 2:
+                    raise ValueError(f"Stick {sid}: span must be [from, to]")
+                st.span = [float(sp[0]), None if sp[1] is None else float(sp[1])]
+                ext = s.get("line_ext", [st.cap_radius, st.cap_radius])
+                st.line_ext = [float(ext[0]), float(ext[1])]
             for h in s.get("holes", []):
                 hid = str(h["id"])
                 if hid in hole_ids:
@@ -1277,9 +1376,13 @@ def set_stick_length(design: "FrameDesign", sid: str, length: float,
         raise ValueError("Length must be a number")
     if not math.isfinite(length):
         raise ValueError("Length must be a finite number")
-    axis_new = length - 2.0 * st.cap_radius
+    if st.is_piece:
+        raise ValueError(f"{sid} is a split piece: its length comes from the split; "
+                         f"move the line's end points instead")
+    ext = sum(design.end_ext(sid))
+    axis_new = length - ext
     if axis_new <= 1e-6:
-        raise ValueError(f"Length must be more than {2 * st.cap_radius:g} mm (the two caps)")
+        raise ValueError(f"Length must be more than {ext:g} mm (the two caps)")
     fixed, move = (st.start, st.end) if keep == "start" else (st.end, st.start)
     axis_old = design.axis(sid)[3]
     if abs(axis_new - axis_old) < 1e-6:
@@ -1350,17 +1453,21 @@ def duplicate_stick(design: "FrameDesign", sid: str, gap: float = DUPLICATE_GAP)
     src = design.sticks[sid]
     step = src.width + float(gap)
     axis_src = design.axis(sid)[3]
-    axis_limit = design.usable_length - 2.0 * src.cap_radius
+    axis_limit = design.max_span(sid)
     sa, sb = design.point_state(src.start), design.point_state(src.end)
 
     def free(layer: int, a: Tuple[str, float], b: Tuple[str, float]) -> bool:
         tmp = FrameDesign(design.width, design.height)
         tmp.points["a"] = Point("a", a[0], a[1], default_origin(a[0]))
         tmp.points["b"] = Point("b", b[0], b[1], default_origin(b[0]))
-        axis = tmp.axis_len_between("a", "b")
+        if tmp.axis_len_between("a", "b") < 1e-6:
+            return False
+        tmp.sticks["x"] = Stick("x", "a", "b", layer, src.width, src.cap_radius,
+                                ends=list(src.ends), span=copy.copy(src.span),
+                                line_ext=copy.copy(src.line_ext))
+        axis = tmp.axis("x")[3]
         if axis < 1e-6 or axis > max(axis_limit, axis_src + 1e-6):
             return False                  # degenerate, or longer than a stick can be
-        tmp.sticks["x"] = Stick("x", "a", "b", layer, src.width, src.cap_radius)
         poly = tmp.stick_polygon("x")
         for oid, o in design.sticks.items():
             if o.layer != layer:
@@ -1408,6 +1515,8 @@ def duplicate_stick(design: "FrameDesign", sid: str, gap: float = DUPLICATE_GAP)
         design._assign_point(pb, b[0], b[1], keep_origin=False)
         label = f"{src.label} copy" if src.label else ""
         new = design.add_stick(pa, pb, layer, src.width, src.cap_radius, label)
+        ns = design.sticks[new]
+        ns.ends, ns.span, ns.line_ext = list(src.ends), copy.copy(src.span), copy.copy(src.line_ext)
         for h in src.holes:
             if h.point is not None and h.point == src.start:
                 design.add_hole(new, point=pa, diameter=h.diameter)
@@ -1425,6 +1534,229 @@ def duplicate_stick(design: "FrameDesign", sid: str, gap: float = DUPLICATE_GAP)
         _restore(design, snap)
         raise
     return DuplicateResult(new, layer_changed, delta)
+
+
+# ---------------------------------------------------------------------------
+# Splitting a long stick into butted pieces + splices
+# ---------------------------------------------------------------------------
+
+SPLIT_MAX_LENGTH = 100.0
+SPLICE_LENGTH = 40.0
+SPLICE_LAYERS = {1: (2,), 2: (3, 1), 3: (2,)}   # adjacent layer(s) to try, in order
+
+
+@dataclass
+class SplitResult:
+    pieces: List[str]
+    splices: List[str]
+    joints: List[float]          # joint positions (mm from the start outer end)
+    warnings: List[str] = field(default_factory=list)
+
+
+def split_joints(total: float, max_length: float, min_piece: float) -> Tuple[List[float], List[str]]:
+    """Joint positions for cutting ``total`` into pieces of at most
+    ``max_length``: max, 2*max, ...; the last piece takes the rest. A rest
+    shorter than ``min_piece`` is lengthened to ``min_piece`` by moving the
+    last joint back (the piece before it gets shorter)."""
+    notes: List[str] = []
+    n = max(1, math.ceil(total / max_length - 1e-9))
+    joints = [k * max_length for k in range(1, n)]
+    if not joints:
+        return [], notes
+    rest = total - joints[-1]
+    if rest < min_piece - 1e-9:
+        moved = total - min_piece
+        prev = joints[-2] if len(joints) > 1 else 0.0
+        if moved - prev < min_piece - 1e-9:
+            raise ValueError(f"Cannot split {total:.1f} mm: the last piece would be shorter "
+                             f"than {min_piece:g} mm")
+        notes.append(f"Last piece would be only {rest:.1f} mm, so the last joint moved from "
+                     f"{joints[-1]:g} to {moved:g} mm (last piece {min_piece:g} mm)")
+        joints[-1] = moved
+    return joints, notes
+
+
+def splice_hole_positions(splice_length: float, cap_radius: float, hole_diameter: float,
+                          per_side: int) -> List[float]:
+    """Distances from the joint of the splice holes on ONE side, outermost
+    first. The outer hole sits on the splice's cap centre (the furthest
+    place that is still not 'near the end'); a second hole goes halfway
+    between it and the closest safe place to the butt face."""
+    r = hole_diameter / 2.0
+    outer = splice_length / 2.0 - cap_radius
+    face_min = r + HOLE_WALL                 # wood between the hole and the butt face
+    if outer < face_min - 1e-9:
+        raise ValueError(f"Splice {splice_length:g} mm is too short for its holes "
+                         f"(needs at least {2 * (cap_radius + face_min):g} mm)")
+    if per_side == 1:
+        return [outer]
+    if per_side == 2:
+        inner = (outer + face_min) / 2.0
+        if outer - inner - hole_diameter < HOLE_WALL - 1e-9:
+            raise ValueError(f"Splice {splice_length:g} mm is too short for 2 holes per side")
+        return [outer, inner]
+    raise ValueError("Holes per side must be 1 or 2")
+
+
+def _hole_near(design: "FrameDesign", sid: str, spos: float, r: float) -> Optional[str]:
+    """Id of a hole of piece ``sid`` that would clash with a new hole at
+    line position ``spos`` (radius r), else None."""
+    k0 = design.end_ext(sid)[0]
+    s0 = design.piece_range(sid)[0]
+    for h in design.sticks[sid].holes:
+        try:
+            t, off = design.hole_local(sid, h)
+        except ValueError:
+            continue
+        if math.hypot(s0 + k0 + t - spos, off) < r + h.radius + HOLE_WALL:
+            return h.id
+    return None
+
+
+def split_stick(design: "FrameDesign", sid: str, max_length: float = SPLIT_MAX_LENGTH,
+                splice_length: float = SPLICE_LENGTH, holes_per_side: int = 1,
+                hole_diameter: float = DEFAULT_HOLE_DIAMETER) -> SplitResult:
+    """Cut a too-long stick into butted pieces with a splice over each joint.
+
+    Coordinates are along the stick on its total length: 0 = start outer
+    end, L = end outer end. Joints at max, 2*max, ...; e.g. 200 with max
+    100 -> pieces 0-100 and 100-200, splice 80-120 on the next layer.
+
+    * Pieces keep layer, width and cap; labels get " #1", " #2"... The
+      first piece keeps the stick id. Ends at joints are flat (butted);
+      the outer ends keep their shape. All pieces/splices keep the stick's
+      two frame points and store their ``span`` along that line, so no
+      interior frame points are made and dragging an end point moves the
+      whole group.
+    * Splices: round ends, centred on the joint, on the adjacent layer
+      (L1->L2, L2->L3 else L1, L3->L2). If every choice overlaps a stick,
+      the splice is still made on the first choice and a warning names
+      the stick.
+    * Splice holes: ``holes_per_side`` (1 or 2) each side of the joint;
+      each gets a matching linked hole in the piece under it (= a pin);
+      where the piece already has a hole that would clash (e.g. a short
+      last piece's end hole), the splice hole links to that one instead.
+      One hole per side is a hinge; use 2 for a stiff joint.
+    * Old holes go to the piece that covers their position (ids kept);
+      one too close to a joint is reported (Checks flags it too).
+
+    Raises ValueError, leaving the design unchanged, when the stick
+    already fits, is itself a split piece, or the numbers do not work.
+    """
+    if sid not in design.sticks:
+        raise ValueError(f"Unknown stick {sid}")
+    st = design.sticks[sid]
+    if st.is_piece:
+        raise ValueError(f"{sid} is already a split piece")
+    try:
+        max_length, splice_length = float(max_length), float(splice_length)
+        holes_per_side = int(holes_per_side)
+    except (TypeError, ValueError):
+        raise ValueError("Max length, splice length and holes per side must be numbers")
+    if not (math.isfinite(max_length) and max_length > 0):
+        raise ValueError("Max length must be a positive number")
+    if not math.isfinite(splice_length) or splice_length <= 0:
+        raise ValueError("Splice length must be a positive number")
+    if splice_length > max_length + 1e-9:
+        raise ValueError("Splice length must not be more than the max length")
+    R = st.cap_radius
+    offs = splice_hole_positions(splice_length, R, hole_diameter, holes_per_side)
+    total = design.stick_length(sid)
+    if total <= max_length + 1e-6:
+        raise ValueError(f"{sid} is {total:.1f} mm, already within {max_length:g} mm")
+    min_piece = max(2.0 * R, splice_length / 2.0)
+    joints, warnings = split_joints(total, max_length, min_piece)
+    if max_length > design.usable_length + 1e-6:
+        warnings.append(f"Max length {max_length:g} mm is more than the usable stock "
+                        f"{design.usable_length:g} mm: pieces will be too long")
+
+    k0, k1 = design.end_ext(sid)
+    hole_s = []
+    for h in st.holes:
+        try:
+            hole_s.append((h, design.hole_local(sid, h)[0] + k0))
+        except ValueError:
+            hole_s.append((h, None))
+    snap = _snapshot(design)
+    base = st.label or sid
+    bounds = [0.0] + joints + [None]
+    try:
+        old_holes = list(st.holes)
+        st.holes = []
+        orig_ends = list(st.ends)
+        pieces = []
+        for i in range(len(bounds) - 1):
+            if i == 0:
+                pid = sid
+            else:
+                pid = design.add_stick(st.start, st.end, st.layer, st.width, R, "")
+            ps = design.sticks[pid]
+            ps.label = f"{base} #{i + 1}"
+            ps.span = [bounds[i], bounds[i + 1]]
+            ps.line_ext = [k0, k1]
+            ps.ends = [orig_ends[0] if i == 0 else "flat",
+                       orig_ends[1] if i == len(bounds) - 2 else "flat"]
+            pieces.append(pid)
+
+        def piece_at(spos: float) -> int:
+            idx = 0
+            for i, j in enumerate(joints):
+                if spos >= j:
+                    idx = i + 1
+            return idx
+
+        def start_s(i: int) -> float:       # s of piece i's hole reference (axis start)
+            return bounds[i] + (k0 if i == 0 and orig_ends[0] == "round" else 0.0)
+
+        for h, spos in hole_s:
+            i = 0 if spos is None else piece_at(spos)
+            if h.offset is not None and h.point is None and h.link is None:
+                h.offset = spos - start_s(i)
+            design.sticks[pieces[i]].holes.append(h)
+            if spos is not None:
+                for j in joints:
+                    if abs(spos - j) < h.radius + HOLE_WALL - 1e-9:
+                        warnings.append(f"Hole {h.id} at {spos:.1f} mm is on the joint at {j:g} mm")
+
+        splices = []
+        for k, j in enumerate(joints):
+            sp = design.add_stick(st.start, st.end, st.layer, st.width, R, f"{base} splice {k + 1}")
+            ss = design.sticks[sp]
+            ss.span = [j - splice_length / 2.0, j + splice_length / 2.0]
+            ss.line_ext = [k0, k1]
+            ss.ends = ["round", "round"]
+            choices = SPLICE_LAYERS[st.layer]
+            chosen, blockers = None, []
+            for layer in choices:
+                ss.layer = layer
+                poly = design.stick_polygon(sp)
+                hits = [o for o, os_ in design.sticks.items()
+                        if o != sp and os_.layer == layer
+                        and _bbox_near(poly, design.stick_polygon(o), 0.0)
+                        and convex_overlap_depth(poly, design.stick_polygon(o)) > COLLISION_DEPTH]
+                if not hits:
+                    chosen = layer
+                    break
+                blockers.append((layer, hits))
+            if chosen is None:
+                ss.layer = choices[0]
+                what = "; ".join(f"L{l}: {', '.join(h)}" for l, h in blockers)
+                warnings.append(f"Splice {sp} at {j:g} mm overlaps {what} (kept on L{choices[0]})")
+            a_s = ss.span[0] + R                      # splice axis start (round end)
+            for side, piece in ((-1, pieces[k]), (1, pieces[k + 1])):
+                for off in offs:
+                    spos = j + side * off
+                    near = _hole_near(design, piece, spos, hole_diameter / 2.0)
+                    if near is not None:     # reuse the piece's hole there as the pin
+                        design.add_hole(sp, link=near, diameter=hole_diameter)
+                        continue
+                    hid = design.add_hole(sp, offset=spos - a_s, diameter=hole_diameter)
+                    design.add_hole(piece, link=hid, diameter=hole_diameter)
+            splices.append(sp)
+    except Exception:
+        _restore(design, snap)
+        raise
+    return SplitResult(pieces, splices, joints, warnings)
 
 
 # ---------------------------------------------------------------------------

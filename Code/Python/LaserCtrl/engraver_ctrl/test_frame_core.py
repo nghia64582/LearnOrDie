@@ -29,6 +29,8 @@ from engraver_ctrl.frame_core import (
     project_to_perimeter,
     sample_design,
     set_stick_length,
+    split_joints,
+    split_stick,
 )
 
 
@@ -761,6 +763,224 @@ class DuplicateTests(unittest.TestCase):
 
 def copy_design(d):
     return FrameDesign.from_dict(d.to_dict())
+
+
+def long_stick(d, length, layer=1, x0=10.0, holes=True):
+    """Bottom-edge stick of total length ``length`` starting at x0 (outer end)."""
+    a = d.add_point(x0 + 6, 0)
+    b = d.add_point(x0 + length - 6, 0)
+    sid = d.add_stick(a, b, layer)
+    if holes:
+        d.add_hole(sid, point=a)
+        d.add_hole(sid, point=b)
+    return sid, a, b
+
+
+def ranges(d, ids):
+    return [tuple(round(v, 6) for v in d.piece_range(i)[:2]) for i in ids]
+
+
+class SplitTests(unittest.TestCase):
+    def test_200_into_two_pieces_and_splice_on_l2(self):
+        d = FrameDesign(240, 60)
+        sid, a, b = long_stick(d, 200)
+        res = split_stick(d, sid)
+        self.assertEqual(res.joints, [100.0])
+        self.assertEqual(res.pieces[0], sid)                    # first piece keeps the id
+        self.assertEqual(ranges(d, res.pieces), [(0, 100), (100, 200)])
+        self.assertEqual(ranges(d, res.splices), [(80, 120)])
+        sp = d.sticks[res.splices[0]]
+        self.assertEqual(sp.layer, 2)
+        self.assertEqual(sp.ends, ["round", "round"])
+        p1, p2 = (d.sticks[i] for i in res.pieces)
+        self.assertEqual((p1.ends, p2.ends), (["round", "flat"], ["flat", "round"]))
+        self.assertEqual([p1.layer, p2.layer], [1, 1])
+        self.assertEqual([round(d.stick_length(i), 6) for i in res.pieces + res.splices], [100, 100, 40])
+        self.assertEqual((p1.label, p2.label, sp.label), ("S1 #1", "S1 #2", "S1 splice 1"))
+        # no new frame points; every piece uses the line's two points
+        self.assertEqual(len(d.points), 2)
+        self.assertTrue(all((d.sticks[i].start, d.sticks[i].end) == (a, b) for i in d.sticks))
+        # splice holes at 86 and 114 (cap centres), pinned to the pieces
+        pins = [p for p in d.pins() if len(p.sticks) == 2]
+        self.assertEqual(sorted(round(p.pos[0] - 10, 6) for p in pins), [86, 114])
+        self.assertEqual(errors(d), [])
+        self.assertNotIn("clearance", codes(d))                 # butted pieces touch: fine
+        self.assertEqual(res.warnings, [])
+
+    def test_250_and_350(self):
+        d = FrameDesign(400, 60)
+        sid, _, _ = long_stick(d, 250)
+        res = split_stick(d, sid)
+        self.assertEqual(ranges(d, res.pieces), [(0, 100), (100, 200), (200, 250)])
+        self.assertEqual(ranges(d, res.splices), [(80, 120), (180, 220)])
+        d = FrameDesign(400, 60)
+        sid, _, _ = long_stick(d, 350)
+        res = split_stick(d, sid)
+        self.assertEqual(res.joints, [100, 200, 300])
+        self.assertEqual([round(d.stick_length(i), 6) for i in res.pieces], [100, 100, 100, 50])
+        self.assertEqual(len(res.splices), 3)
+        self.assertTrue(all(d.sticks[i].layer == 2 for i in res.splices))
+        self.assertEqual(errors(d), [])
+
+    def test_short_remainder_moves_last_joint(self):
+        joints, notes = split_joints(205, 100, 20)
+        self.assertEqual(joints, [100, 185])
+        self.assertTrue(notes)
+        self.assertEqual(split_joints(200, 100, 20), ([100], []))
+        with self.assertRaises(ValueError):
+            split_joints(110, 100, 60)
+        d = FrameDesign(240, 60)
+        sid, _, _ = long_stick(d, 205)
+        res = split_stick(d, sid)
+        self.assertEqual([round(d.stick_length(i), 6) for i in res.pieces], [100, 85, 20])
+        self.assertTrue(any("last joint" in w for w in res.warnings))
+        self.assertEqual(errors(d), [])
+
+    def test_layer_choice(self):
+        d = FrameDesign(240, 60)
+        sid, _, _ = long_stick(d, 200, layer=3)
+        res = split_stick(d, sid)
+        self.assertEqual(d.sticks[res.splices[0]].layer, 2)
+        d = FrameDesign(240, 60)
+        sid, _, _ = long_stick(d, 200, layer=2)
+        self.assertEqual(d.sticks[split_stick(d, sid).splices[0]].layer, 3)
+        d = FrameDesign(240, 60)
+        sid, _, _ = long_stick(d, 200, layer=2)
+        d.add_stick(d.add_point(110, 0), d.add_point(110, 60, edge="top"), 3, label="Post")
+        res = split_stick(d, sid)                               # L3 busy at the joint -> L1
+        self.assertEqual(d.sticks[res.splices[0]].layer, 1)
+        self.assertEqual(res.warnings, [])
+
+    def test_blocked_splice_is_made_with_warning(self):
+        d = FrameDesign(240, 60)
+        sid, _, _ = long_stick(d, 200)
+        post = d.add_stick(d.add_point(110, 0), d.add_point(110, 60, edge="top"), 2, label="Post")
+        res = split_stick(d, sid)
+        self.assertEqual(d.sticks[res.splices[0]].layer, 2)
+        self.assertTrue(any(post in w for w in res.warnings))
+        self.assertIn("collision", codes(d))
+
+    def test_two_holes_per_side_make_a_stiff_joint(self):
+        def joint_rank(per_side):
+            d = FrameDesign(240, 60)
+            sid, _, _ = long_stick(d, 200, holes=False)
+            res = split_stick(d, sid, holes_per_side=per_side)
+            return d, res, d.rigidity()
+        d, res, (rank, need) = joint_rank(1)
+        self.assertLess(rank, need)                             # 1 per side: hinge
+        d, res, (rank, need) = joint_rank(2)
+        self.assertEqual(rank, need)
+        self.assertEqual(len(d.sticks[res.splices[0]].holes), 4)
+        self.assertEqual(errors(d), [])
+        with self.assertRaises(ValueError):
+            split_stick(FrameDesign(240, 60), "S1", holes_per_side=3)
+
+    def test_holes_redistributed_and_joint_hole_flagged(self):
+        d = FrameDesign(240, 60)
+        sid, a, b = long_stick(d, 200)
+        h_mid = d.add_hole(sid, offset=144)                     # s = 150 -> piece 2
+        h_joint = d.add_hole(sid, offset=94)                    # s = 100 -> on the joint
+        res = split_stick(d, sid)
+        p1, p2 = (d.sticks[i] for i in res.pieces)
+        self.assertIn(h_mid, [h.id for h in p2.holes])
+        self.assertAlmostEqual(d.hole_xy(p2.id, d.get_hole(p2.id, h_mid))[0], 160)  # same place
+        self.assertTrue(any(h_joint in w for w in res.warnings))
+        self.assertIn("hole_outside", codes(d))
+        self.assertIn(a, [h.point for h in p1.holes])
+        self.assertIn(b, [h.point for h in p2.holes])
+
+    def test_refusals_leave_design_untouched(self):
+        d = FrameDesign(240, 60)
+        sid, _, _ = long_stick(d, 90)
+        before = d.to_dict()
+        for kw in ({}, {"max_length": 0}, {"max_length": "x"}, {"splice_length": 300},
+                   {"max_length": 50, "splice_length": 10}):
+            with self.assertRaises(ValueError):
+                split_stick(d, sid, **kw)
+            self.assertEqual(d.to_dict(), before)
+        d = FrameDesign(240, 60)
+        sid, _, _ = long_stick(d, 200)
+        res = split_stick(d, sid)
+        with self.assertRaises(ValueError):
+            split_stick(d, res.pieces[1])                       # already a piece
+        with self.assertRaises(ValueError):
+            set_stick_length(d, res.pieces[1], 50)
+
+    def test_flat_ends_geometry_and_touching(self):
+        d = FrameDesign(240, 60)
+        sid, a, b = long_stick(d, 200, holes=False)
+        d.sticks[sid].ends = ["flat", "flat"]
+        self.assertAlmostEqual(d.stick_length(sid), 188)        # flat adds nothing
+        xs = [x for x, _ in d.stick_polygon(sid)]
+        self.assertAlmostEqual(min(xs), 16)
+        self.assertAlmostEqual(max(xs), 204)
+        self.assertEqual(len(d.stick_polygon(sid)), 4)          # a rectangle
+        d = FrameDesign(240, 60)
+        sid, _, _ = long_stick(d, 200, holes=False)
+        res = split_stick(d, sid)
+        p1, p2 = res.pieces
+        self.assertTrue(d.butted(p1, p2))
+        self.assertEqual(d.overlapping_pairs(), frozenset())
+        # a piece pushed into its neighbour does collide
+        d.sticks[p2].span[0] = 95
+        self.assertIn("collision", codes(d))
+
+    def test_group_moves_with_end_point(self):
+        d = FrameDesign(240, 60)
+        sid, a, b = long_stick(d, 200)
+        res = split_stick(d, sid)
+        d.set_point_xy(b, 224, 0)                               # line 20 mm longer
+        self.assertAlmostEqual(d.stick_length(res.pieces[0]), 100)
+        self.assertAlmostEqual(d.stick_length(res.pieces[1]), 120)   # last piece runs to the end
+        self.assertEqual(ranges(d, res.splices), [(80, 120)])
+
+    def test_json_round_trip_and_v2_defaults(self):
+        d = FrameDesign(240, 60)
+        sid, _, _ = long_stick(d, 200)
+        split_stick(d, sid, holes_per_side=2)
+        data = json.loads(d.to_json())
+        self.assertEqual(data["version"], 3)
+        d2 = FrameDesign.from_dict(data)
+        self.assertEqual(d2.to_dict(), d.to_dict())
+        self.assertEqual(d2.sticks["S2"].ends, ["flat", "round"])
+        self.assertEqual(d2.sticks["S2"].span, [100.0, None])
+        old = FrameDesign(240, 60)
+        long_stick(old, 90)
+        v2 = old.to_dict()
+        v2["version"] = 2
+        for st in v2["sticks"]:
+            st.pop("ends")
+        d3 = FrameDesign.from_dict(v2)
+        self.assertEqual(d3.sticks["S1"].ends, ["round", "round"])
+        self.assertIsNone(d3.sticks["S1"].span)
+        bad = d.to_dict()
+        bad["sticks"][0]["ends"] = ["square", "round"]
+        with self.assertRaises(ValueError):
+            FrameDesign.from_dict(bad)
+
+    def test_parts_export_flat_ends(self):
+        d = FrameDesign(240, 60)
+        sid, _, _ = long_stick(d, 200)
+        res = split_stick(d, sid)
+        parts = {p.label: p for p in d.to_parts()}
+        p1, p2, sp = parts["S1 #1"], parts["S1 #2"], parts["S1 splice 1"]
+        self.assertEqual((p1.is_cut_down, p1.is_cut_up), (True, False))
+        self.assertEqual((p2.is_cut_down, p2.is_cut_up), (False, True))
+        self.assertEqual((sp.is_cut_down, sp.is_cut_up), (True, True))
+        self.assertAlmostEqual(p1.length, 100)
+        self.assertEqual(p1.hole_centers, [6.0, 86.0])
+        self.assertEqual(p2.hole_centers, [14.0, 94.0])
+        self.assertEqual(sp.hole_centers, [6.0, 34.0])
+
+    def test_duplicate_a_piece(self):
+        d = FrameDesign(240, 60)
+        a = d.add_point(10, 0)
+        b = d.add_point(210, 60, edge="top")
+        sid = d.add_stick(a, b, 1)
+        res = split_stick(d, sid)
+        dup = duplicate_stick(d, res.pieces[1])
+        self.assertEqual(d.sticks[dup.sid].ends, d.sticks[res.pieces[1]].ends)
+        self.assertAlmostEqual(d.stick_length(dup.sid), d.stick_length(res.pieces[1]), delta=0.5)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 {
   "schema": "laserctrl.stick_frame",
-  "version": 2,
+  "version": 3,
   "name": "Sample Warren 90x60",
   "units": "mm",
   "frame": {
@@ -81,6 +81,10 @@
       "layer": 1,
       "width": 10.0,
       "cap_radius": 6.0,
+      "ends": [
+        "round",
+        "round"
+      ],
       "holes": [
         {
           "id": "H1",
@@ -112,6 +116,10 @@
       "layer": 1,
       "width": 10.0,
       "cap_radius": 6.0,
+      "ends": [
+        "round",
+        "round"
+      ],
       "holes": [
         {
           "id": "H5",
@@ -143,6 +151,10 @@
       "layer": 2,
       "width": 10.0,
       "cap_radius": 6.0,
+      "ends": [
+        "round",
+        "round"
+      ],
       "holes": [
         {
           "id": "H9",
@@ -164,6 +176,10 @@
       "layer": 2,
       "width": 10.0,
       "cap_radius": 6.0,
+      "ends": [
+        "round",
+        "round"
+      ],
       "holes": [
         {
           "id": "H11",
@@ -185,6 +201,10 @@
       "layer": 2,
       "width": 10.0,
       "cap_radius": 6.0,
+      "ends": [
+        "round",
+        "round"
+      ],
       "holes": [
         {
           "id": "H13",
@@ -206,6 +226,10 @@
       "layer": 3,
       "width": 10.0,
       "cap_radius": 6.0,
+      "ends": [
+        "round",
+        "round"
+      ],
       "holes": [
         {
           "id": "H15",
@@ -227,6 +251,10 @@
       "layer": 2,
       "width": 10.0,
       "cap_radius": 6.0,
+      "ends": [
+        "round",
+        "round"
+      ],
       "holes": []
     }
   ]

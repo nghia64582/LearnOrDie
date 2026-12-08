@@ -424,6 +424,57 @@ class FrameTabTests(unittest.TestCase):
         self.assertTrue(err.called)
         self.assertEqual(tab.design.to_dict(), before)
 
+    def _long_stick(self, tab, length=200):
+        d = tab.design
+        d.resize(max(d.width, length + 40), max(d.height, 60))
+        a = d.add_point(16, 0)
+        b = d.add_point(10 + length - 6, 0)
+        sid = d.add_stick(a, b, 1)
+        tab.selection = ("stick", sid)
+        tab.refresh()
+        return sid
+
+    def test_split_button_one_undo_step(self):
+        tab = self.make_tab()
+        sid = self._long_stick(tab)
+        n_undo = len(tab._undo)
+        self.assertEqual(tab.split_max_var.get(), "100")
+        tab.btn_split.invoke()
+        d = tab.design
+        self.assertEqual(len(d.sticks), 3)
+        self.assertEqual(len(tab._undo), n_undo + 1)
+        self.assertEqual(tab.selection, ("stick", sid))
+        self.assertEqual(str(tab.prop_fields["length"].cget("state")), "disabled")
+        self.assertIn("Split", tab.status_var.get())
+        splice = [s for s in d.sticks.values() if s.label.endswith("splice 1")][0]
+        self.assertEqual((splice.layer, d.piece_range(splice.id)[:2]), (2, (80.0, 120.0)))
+        tab.undo()
+        self.assertEqual(len(tab.design.sticks), 1)
+
+    def test_split_errors_and_warning(self):
+        tab = self.make_tab()
+        sid = self._long_stick(tab, 90)
+        before = tab.design.to_dict()
+        with mock.patch("engraver_ctrl.tab_truss.messagebox.showerror") as err:
+            self.assertIsNone(tab.split_selection())
+        self.assertTrue(err.called)
+        self.assertEqual(tab.design.to_dict(), before)
+        tab2 = self.make_tab()
+        self._long_stick(tab2, 205)
+        tab2.splice_holes_var.set("2")
+        with mock.patch("engraver_ctrl.tab_truss.messagebox.showwarning") as warn:
+            res = tab2.split_selection()
+        self.assertTrue(warn.called)                      # last joint moved
+        self.assertEqual(len(tab2.design.sticks[res.splices[0]].holes), 4)
+
+    def test_ends_combo(self):
+        tab = self.make_tab()
+        sid = self._long_stick(tab, 80)
+        tab.prop_fields["ends"].var.set("flat/round")
+        tab.apply_props()
+        self.assertEqual(tab.design.sticks[sid].ends, ["flat", "round"])
+        self.assertAlmostEqual(tab.design.stick_length(sid), 74)
+
 
 if __name__ == "__main__":
     unittest.main()
