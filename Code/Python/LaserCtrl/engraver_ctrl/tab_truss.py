@@ -18,6 +18,7 @@ from common.ui import SIZE_MD, SIZE_SM, canvas_font, make_button, ui_font
 from engraver_ctrl.frame_core import (
     DEFAULT_HOLE_DIAMETER,
     EDGE_SNAP,
+    HOLE_MODES,
     EDGES,
     LAYERS,
     FrameDesign,
@@ -39,6 +40,9 @@ SELECT_COLOR = "#d01818"
 HILITE_COLOR = "#ff8c00"
 BLOCK_FILL = "#f4a3a3"   # stick that just stopped a drag
 POINT_COLOR = "#1f3f8f"
+# layer appearance: fill stipple per mode ("" = solid fill, None = no fill).
+# A stipple paints only part of the pixels, so lower layers show through.
+FADE_MODES = {"Solid": "", "50%": "gray50", "25%": "gray25", "Outline": None}
 PIN_COLOR = "#7a1028"
 GRID_MINOR = "#f0f0f0"
 GRID_MAJOR = "#dcdcdc"
@@ -100,9 +104,16 @@ Sticks
     (0-100, 100-200, ... along the stick; the last piece takes the rest,
     at least Splice/2). Joints are flat butt cuts; a round-ended splice of
     Splice mm sits over each joint on the next layer (L1->L2, L2->L3 or
-    L1, L3->L2) with 1 or 2 pinned holes per side (2 = stiff joint).
+    L1, L3->L2).
+    Holes L-R = holes on the left (start) / right (end) side of the
+    splice: 1-1, 1-2, 2-1, 2-2. One hole: on the splice cap centre;
+    two holes: that one + one Hole gap (10 mm) nearer the joint.
+    A side with 1 hole is a hinge; 2 holes make that side stiff.
     Pieces keep the stick's two frame points, so they move together.
   Ends: round (cap R) or flat (straight cut, adds no length).
+  Fade (second toolbar row): L1/L2/L3 Solid, 50%, 25% or Outline.
+    A faded layer lets the layers below it show through; their
+    outlines are drawn again on top. View only, not saved.
   Dragging: sticks on the same layer cannot pass through each
     other. A dragged stick stops flush against the other (the
     blocker flashes red). Sticks already overlapping when the
@@ -225,13 +236,14 @@ class TrussTab(tk.Frame):
         right = ttk.Frame(self, padding=(4, 8, 8, 8))
         right.grid(row=0, column=1, sticky="nsew")
         right.columnconfigure(0, weight=1)
-        right.rowconfigure(1, weight=1)
+        right.rowconfigure(2, weight=1)
         bar = ttk.Frame(right)
         bar.grid(row=0, column=0, sticky="ew", pady=(0, 4))
         self.keep_var = tk.StringVar(value="Start")
         self.split_max_var = tk.StringVar(value="100")
         self.splice_len_var = tk.StringVar(value="40")
-        self.splice_holes_var = tk.StringVar(value="1")
+        self.splice_holes_var = tk.StringVar(value="1-1")
+        self.splice_gap_var = tk.StringVar(value="10")
         self.tool_var = tk.StringVar(value="select")
         self.tool_buttons = {}
         for key, text in TOOLS:
@@ -247,24 +259,37 @@ class TrussTab(tk.Frame):
         self.end_holes_var = tk.BooleanVar(value=False)
         ttk.Checkbutton(bar, text="End holes", variable=self.end_holes_var).pack(side="left")
         ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=6)
+        lbar = ttk.Frame(right)          # second row: layer show/hide + fade
+        lbar.grid(row=1, column=0, sticky="ew", pady=(0, 4))
+        ttk.Label(lbar, text="Layers:").pack(side="left")
         self.layer_vis = {}
         for l in LAYERS:
             v = tk.BooleanVar(value=True)
             self.layer_vis[l] = v
-            sw = tk.Label(bar, text="  ", bg=LAYER_FILL[l], relief="solid", borderwidth=1)
+            sw = tk.Label(lbar, text="  ", bg=LAYER_FILL[l], relief="solid", borderwidth=1)
             sw.pack(side="left", padx=(4, 1))
-            ttk.Checkbutton(bar, text=f"L{l}", variable=v, command=self.redraw).pack(side="left")
+            ttk.Checkbutton(lbar, text=f"L{l}", variable=v, command=self.redraw).pack(side="left")
+        ttk.Label(lbar, text="Fade:").pack(side="left", padx=(8, 1))
+        self.layer_fade = {}
+        for l in LAYERS:
+            v = tk.StringVar(value="Solid")
+            self.layer_fade[l] = v
+            cb = ttk.Combobox(lbar, textvariable=v, values=list(FADE_MODES), width=6,
+                              state="readonly")
+            cb.pack(side="left", padx=(1, 1))
+            cb.bind("<<ComboboxSelected>>", lambda _e: self.redraw())
+            setattr(self, f"fade_combo_{l}", cb)
         self.labels_var = tk.BooleanVar(value=True)
-        ttk.Checkbutton(bar, text="Labels", variable=self.labels_var,
+        ttk.Checkbutton(lbar, text="Labels", variable=self.labels_var,
                         command=self.redraw).pack(side="left", padx=(8, 0))
-        make_button(bar, "Fit", command=self.fit_view).pack(side="right")
+        make_button(lbar, "Fit", command=self.fit_view).pack(side="right")
 
         self.canvas = tk.Canvas(right, bg="white", highlightthickness=1,
                                 highlightbackground="#bbbbbb")
-        self.canvas.grid(row=1, column=0, sticky="nsew")
+        self.canvas.grid(row=2, column=0, sticky="nsew")
         self.status_var = tk.StringVar()
         ttk.Label(right, textvariable=self.status_var, anchor="w").grid(
-            row=2, column=0, sticky="ew", pady=(4, 0))
+            row=3, column=0, sticky="ew", pady=(4, 0))
 
         c = self.canvas
         c.bind("<Configure>", self._on_configure)
@@ -450,25 +475,62 @@ class TrussTab(tk.Frame):
         hl_holes = {(r[1], r[2]) for r in self.highlight if r[0] == "hole"}
         visible = [s for s in d.sticks.values() if self.layer_vis[s.layer].get()] \
             if all(s.layer in self.layer_vis for s in d.sticks.values()) else list(d.sticks.values())
-        for layer in LAYERS:
-            for s in visible:
-                if s.layer != layer:
-                    continue
-                try:
-                    poly = d.stick_polygon(s.id)
-                except Exception:
-                    continue
-                pts = [v for p in poly for v in self.w2s(*p)]
-                outline, width = LAYER_EDGE[layer], 1
-                if s.id in hl_sticks:
-                    outline, width = HILITE_COLOR, 3
-                fill = LAYER_FILL[layer]
-                if s.id in self._blocked_ids:
-                    fill, outline, width = BLOCK_FILL, SELECT_COLOR, 4
-                if sel and sel[0] == "stick" and sel[1] == s.id:
-                    outline, width = SELECT_COLOR, 3
-                c.create_polygon(*pts, fill=fill, outline=outline, width=width,
+        style = {}
+        for s in visible:
+            try:
+                poly = d.stick_polygon(s.id)
+            except Exception:
+                continue
+            pts = [v for p in poly for v in self.w2s(*p)]
+            outline, width = LAYER_EDGE[s.layer], 1
+            if s.id in hl_sticks:
+                outline, width = HILITE_COLOR, 3
+            fill = LAYER_FILL[s.layer]
+            if s.id in self._blocked_ids:
+                fill, outline, width = BLOCK_FILL, SELECT_COLOR, 4
+            if sel and sel[0] == "stick" and sel[1] == s.id:
+                outline, width = SELECT_COLOR, 3
+            style[s.id] = (pts, fill, outline, width)
+
+        def draw_fill(s):
+            pts, fill, _o, _w = style[s.id]
+            stipple = FADE_MODES.get(self.layer_fade[s.layer].get(), "")
+            if stipple is None:                       # Outline mode
+                return
+            try:
+                c.create_polygon(*pts, fill=fill, outline="", stipple=stipple,
                                  tags=("stick", f"stick:{s.id}"))
+            except tk.TclError:                       # no stipple support: blend toward white
+                c.create_polygon(*pts, fill=_blend(fill, "#ffffff", 0.5 if stipple == "gray50" else 0.75),
+                                 outline="", tags=("stick", f"stick:{s.id}"))
+
+        def draw_outline(s, emph=False):
+            pts, _f, outline, width = style[s.id]
+            if emph and outline == LAYER_EDGE[s.layer]:
+                outline, width = LAYER_EDGE[s.layer], 2
+            c.create_polygon(*pts, fill="", outline=outline, width=width,
+                             tags=("stick", f"stick:{s.id}"))
+
+        vis_ids = [s for s in visible if s.id in style]
+        any_faded = False
+        for layer in LAYERS:
+            for s in vis_ids:
+                if s.layer == layer:
+                    draw_fill(s)
+                    draw_outline(s)
+            if FADE_MODES.get(self.layer_fade[layer].get(), "") != "":
+                any_faded = True
+                # lower layers' outlines again, on top of this faded fill; a
+                # solid layer drawn later still covers them
+                for s in vis_ids:
+                    if s.layer < layer:
+                        draw_outline(s, emph=True)
+        if any_faded:     # selected / highlighted / blocked sticks always on top
+            for s in vis_ids:
+                if s.id in hl_sticks or s.id in self._blocked_ids \
+                        or (sel and sel[0] == "stick" and sel[1] == s.id):
+                    draw_outline(s)
+
         if self.labels_var.get():
             for s in visible:
                 a, b, u, L = d.axis(s.id)
@@ -925,20 +987,27 @@ class TrussTab(tk.Frame):
             if pr is not None:
                 f["length"].configure(state="disabled")
                 info += f" · piece {pr[0]:g} to {pr[1]:g} of {pr[2]:.1f} mm ({s.start}→{s.end})"
+                if s.splice_holes:
+                    info += f"\nSplice holes {s.splice_holes} (left-right)" + (
+                        f", gap {s.splice_gap:g} mm" if s.splice_gap is not None else "")
             ttk.Label(box, text=info, wraplength=330).grid(row=5, column=0, columnspan=4, sticky="w")
             f["ends"] = combo("Ends:", "/".join(s.ends), END_CHOICES, 6, 0, width=11)
             split = ttk.Frame(box)
             split.grid(row=7, column=0, columnspan=4, sticky="w", pady=(2, 0))
-            for text, var, w in (("Max", self.split_max_var, 5), ("Splice", self.splice_len_var, 4)):
+            for text, var, w in (("Max", self.split_max_var, 4), ("Splice", self.splice_len_var, 3)):
                 ttk.Label(split, text=f"{text}:").pack(side="left", padx=(0, 2))
                 e = ttk.Entry(split, textvariable=var, width=w)
                 e.pack(side="left", padx=(0, 4))
                 f["split_" + text.lower()] = e
-            ttk.Label(split, text="Holes/side:").pack(side="left", padx=(0, 2))
-            hs = ttk.Combobox(split, textvariable=self.splice_holes_var, values=("1", "2"),
-                              width=2, state="readonly")
+            ttk.Label(split, text="Holes:").pack(side="left", padx=(0, 2))
+            hs = ttk.Combobox(split, textvariable=self.splice_holes_var, values=HOLE_MODES,
+                              width=3, state="readonly")
             hs.pack(side="left", padx=(0, 4))
             f["split_holes"] = hs
+            ttk.Label(split, text="Hole gap:").pack(side="left", padx=(0, 2))
+            hg = ttk.Entry(split, textvariable=self.splice_gap_var, width=3)
+            hg.pack(side="left", padx=(0, 4))
+            f["split_gap"] = hg
             self.btn_split = make_button(split, "Split", command=self.split_selection)
             self.btn_split.pack(side="left")
             holes = ttk.Frame(box)
@@ -1034,7 +1103,8 @@ class TrussTab(tk.Frame):
         try:
             res = split_stick(d, sel[1], _num(self.split_max_var.get(), "Max length"),
                               _num(self.splice_len_var.get(), "Splice length"),
-                              int(self.splice_holes_var.get() or 1))
+                              self.splice_holes_var.get() or "1-1",
+                              hole_gap=_num(self.splice_gap_var.get(), "Hole gap"))
         except ValueError as e:
             self.status_var.set(f"Not split: {e}")
             messagebox.showerror("Truss", f"Not split:\n{e}")
@@ -1309,6 +1379,12 @@ class TrussTab(tk.Frame):
         win.help_text = text
         win.close_btn = close_btn
         return win
+
+
+def _blend(colour: str, toward: str, amount: float) -> str:
+    a = [int(colour[i:i + 2], 16) for i in (1, 3, 5)]
+    b = [int(toward[i:i + 2], 16) for i in (1, 3, 5)]
+    return "#" + "".join(f"{round(x + (y - x) * amount):02x}" for x, y in zip(a, b))
 
 
 def _num(text: str, name: str) -> float:

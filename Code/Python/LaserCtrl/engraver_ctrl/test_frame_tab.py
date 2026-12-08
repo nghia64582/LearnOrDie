@@ -461,7 +461,7 @@ class FrameTabTests(unittest.TestCase):
         self.assertEqual(tab.design.to_dict(), before)
         tab2 = self.make_tab()
         self._long_stick(tab2, 205)
-        tab2.splice_holes_var.set("2")
+        tab2.splice_holes_var.set("2-2")
         with mock.patch("engraver_ctrl.tab_truss.messagebox.showwarning") as warn:
             res = tab2.split_selection()
         self.assertTrue(warn.called)                      # last joint moved
@@ -474,6 +474,80 @@ class FrameTabTests(unittest.TestCase):
         tab.apply_props()
         self.assertEqual(tab.design.sticks[sid].ends, ["flat", "round"])
         self.assertAlmostEqual(tab.design.stick_length(sid), 74)
+
+    def _fade_design(self, tab):
+        d = tab.design
+        d.resize(160, 70)
+        d.add_stick(d.add_point(0, 0), d.add_point(160, 0, edge="bottom", origin="right"), 1)
+        d.add_stick(d.add_point(0, 35, edge="left"), d.add_point(160, 35, edge="right"), 2)
+        d.add_stick(d.add_point(80, 0), d.add_point(120, 70, edge="top"), 3)
+        tab.refresh()
+        return d
+
+    def _stick_items(self, tab, sid):
+        out = []
+        for it in tab.canvas.find_withtag(f"stick:{sid}"):
+            c = tab.canvas
+            out.append((c.itemcget(it, "fill"), c.itemcget(it, "stipple"),
+                        c.itemcget(it, "outline"), float(c.itemcget(it, "width"))))
+        return out
+
+    def test_fade_modes_render(self):
+        tab = self.make_tab()
+        self._fade_design(tab)
+        self.assertEqual([v.get() for v in tab.layer_fade.values()], ["Solid"] * 3)
+        base = self._stick_items(tab, "S1")
+        self.assertEqual(len(base), 2)                       # fill + outline, as before
+        for mode, stipple in (("50%", "gray50"), ("25%", "gray25")):
+            tab.layer_fade[2].set(mode)
+            tab.layer_fade[3].set(mode)
+            tab.redraw()
+            self.root.update()
+            l2 = self._stick_items(tab, "S2")
+            self.assertTrue(any(st == stipple for _f, st, _o, _w in l2), mode)
+            l1 = self._stick_items(tab, "S1")
+            # L1 outline is redrawn on top of the faded layers, a bit thicker
+            self.assertGreaterEqual(len(l1), 3, mode)   # once more per faded layer above
+            self.assertTrue(any(w == 2.0 for _f, _st, o, w in l1 if o), mode)
+        tab.layer_fade[2].set("Outline")
+        tab.redraw()
+        l2 = self._stick_items(tab, "S2")
+        self.assertFalse(any(f for f, _st, _o, _w in l2))     # no fill at all
+        self.assertTrue(any(o for _f, _st, o, _w in l2))
+        for l in (2, 3):
+            tab.layer_fade[l].set("Solid")
+        tab.redraw()
+        self.assertEqual(self._stick_items(tab, "S1"), base)  # back to normal
+
+    def test_faded_selected_stick_stays_highlighted(self):
+        tab = self.make_tab()
+        self._fade_design(tab)
+        tab.layer_fade[3].set("Outline")
+        tab.selection = ("stick", "S3")
+        tab.refresh()
+        from engraver_ctrl.tab_truss import SELECT_COLOR
+        items = tab.canvas.find_withtag("stick:S3")
+        self.assertEqual(tab.canvas.gettags(items[-1])[1], "stick:S3")
+        self.assertTrue(any(tab.canvas.itemcget(i, "outline") == SELECT_COLOR for i in items))
+
+    def test_split_holes_combo_modes(self):
+        tab = self.make_tab()
+        sid = self._long_stick(tab, 200)
+        self.assertEqual(tab.splice_holes_var.get(), "1-1")
+        self.assertEqual(tab.splice_gap_var.get(), "10")
+        tab.splice_holes_var.set("1-2")
+        res = tab.split_selection()
+        sp = tab.design.sticks[res.splices[0]]
+        self.assertEqual(sp.splice_holes, "1-2")
+        self.assertEqual(len(sp.holes), 3)
+        tab2 = self.make_tab()
+        self._long_stick(tab2, 200)
+        tab2.splice_holes_var.set("2-2")
+        tab2.splice_gap_var.set("13")
+        with mock.patch("engraver_ctrl.tab_truss.messagebox.showwarning") as warn:
+            res = tab2.split_selection()
+        self.assertTrue(warn.called)
+        self.assertEqual(tab2.design.sticks[res.splices[0]].splice_gap, 13.0)
 
 
 if __name__ == "__main__":

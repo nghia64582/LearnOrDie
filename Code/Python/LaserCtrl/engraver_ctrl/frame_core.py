@@ -107,6 +107,9 @@ class Stick:
     # and the line's outer extension [e0, e1] beyond its start/end points
     span: Optional[List[Optional[float]]] = None
     line_ext: Optional[List[float]] = None
+    # splices: chosen hole mode "L-R" (holes left/right of the joint) and hole gap
+    splice_holes: Optional[str] = None
+    splice_gap: Optional[float] = None
 
     @property
     def is_piece(self) -> bool:
@@ -956,6 +959,8 @@ class FrameDesign:
                     "layer": s.layer, "width": s.width, "cap_radius": s.cap_radius,
                     "ends": list(s.ends),
                     **({"span": list(s.span), "line_ext": list(s.line_ext)} if s.span is not None else {}),
+                    **({"splice_holes": s.splice_holes} if s.splice_holes else {}),
+                    **({"splice_gap": s.splice_gap} if s.splice_gap is not None else {}),
                     "holes": [_hole_dict(h) for h in s.holes],
                 }
                 for s in self.sticks.values()
@@ -1002,6 +1007,10 @@ class FrameDesign:
                 st.span = [float(sp[0]), None if sp[1] is None else float(sp[1])]
                 ext = s.get("line_ext", [st.cap_radius, st.cap_radius])
                 st.line_ext = [float(ext[0]), float(ext[1])]
+            if s.get("splice_holes"):
+                st.splice_holes = str(s["splice_holes"])
+            if s.get("splice_gap") is not None:
+                st.splice_gap = float(s["splice_gap"])
             for h in s.get("holes", []):
                 hid = str(h["id"])
                 if hid in hole_ids:
@@ -1517,6 +1526,7 @@ def duplicate_stick(design: "FrameDesign", sid: str, gap: float = DUPLICATE_GAP)
         new = design.add_stick(pa, pb, layer, src.width, src.cap_radius, label)
         ns = design.sticks[new]
         ns.ends, ns.span, ns.line_ext = list(src.ends), copy.copy(src.span), copy.copy(src.line_ext)
+        ns.splice_holes, ns.splice_gap = src.splice_holes, src.splice_gap
         for h in src.holes:
             if h.point is not None and h.point == src.start:
                 design.add_hole(new, point=pa, diameter=h.diameter)
@@ -1576,26 +1586,67 @@ def split_joints(total: float, max_length: float, min_piece: float) -> Tuple[Lis
     return joints, notes
 
 
+HOLE_MODES = ("1-1", "1-2", "2-1", "2-2")
+SPLICE_HOLE_GAP = 10.0
+
+
+def parse_hole_mode(mode) -> Tuple[int, int]:
+    """"1-2" -> (1, 2): holes on the left (start) / right (end) side of the
+    joint. Plain 1 or 2 (older callers) means the same count on both sides."""
+    if isinstance(mode, int) and not isinstance(mode, bool):
+        mode = f"{mode}-{mode}"
+    text = str(mode).strip()
+    if text in ("1", "2"):
+        text = f"{text}-{text}"
+    if text not in HOLE_MODES:
+        raise ValueError(f"Holes must be one of {', '.join(HOLE_MODES)} (left-right of the splice)")
+    a, b = text.split("-")
+    return int(a), int(b)
+
+
 def splice_hole_positions(splice_length: float, cap_radius: float, hole_diameter: float,
-                          per_side: int) -> List[float]:
+                          per_side, gap: float = SPLICE_HOLE_GAP) -> List[float]:
     """Distances from the joint of the splice holes on ONE side, outermost
     first. The outer hole sits on the splice's cap centre (the furthest
-    place that is still not 'near the end'); a second hole goes halfway
-    between it and the closest safe place to the butt face."""
+    place that is still not 'near the end'); with 2 holes the inner one is
+    ``gap`` mm closer to the joint. (Old API: no margin checks; see
+    splice_side_layout.)"""
+    return splice_side_layout(splice_length, cap_radius, hole_diameter, per_side, gap)[0]
+
+
+def splice_side_layout(splice_length: float, cap_radius: float, hole_diameter: float,
+                       count, gap: float = SPLICE_HOLE_GAP) -> Tuple[List[float], List[str]]:
+    """(distances from the joint, warnings) for one side of a splice."""
+    count = int(count)
+    if count not in (1, 2):
+        raise ValueError("A side of the splice can have 1 or 2 holes")
     r = hole_diameter / 2.0
     outer = splice_length / 2.0 - cap_radius
     face_min = r + HOLE_WALL                 # wood between the hole and the butt face
     if outer < face_min - 1e-9:
         raise ValueError(f"Splice {splice_length:g} mm is too short for its holes "
                          f"(needs at least {2 * (cap_radius + face_min):g} mm)")
-    if per_side == 1:
-        return [outer]
-    if per_side == 2:
-        inner = (outer + face_min) / 2.0
-        if outer - inner - hole_diameter < HOLE_WALL - 1e-9:
-            raise ValueError(f"Splice {splice_length:g} mm is too short for 2 holes per side")
-        return [outer, inner]
-    raise ValueError("Holes per side must be 1 or 2")
+    if count == 1:
+        return [outer], []
+    gap = float(gap)
+    if not math.isfinite(gap) or gap <= 0:
+        raise ValueError("Hole gap must be a positive number")
+    inner = outer - gap
+    if inner <= 0:
+        raise ValueError(f"Hole gap {gap:g} mm puts the inner hole on or past the joint "
+                         f"(max gap {outer:g} mm)")
+    warns: List[str] = []
+    if inner - r < HOLE_WALL - 1e-9:
+        wood = inner - r
+        if wood < -1e-9:
+            warns.append(f"inner splice hole crosses the butt face by {-wood:.1f} mm")
+        else:
+            warns.append(f"inner splice hole is only {wood:.1f} mm from the butt face "
+                         f"(min {HOLE_WALL:g} mm)")
+    if gap - hole_diameter < HOLE_WALL - 1e-9:
+        warns.append(f"the two splice holes on one side are only "
+                     f"{max(gap - hole_diameter, 0):.1f} mm apart (min {HOLE_WALL:g} mm)")
+    return [outer, inner], warns
 
 
 def _hole_near(design: "FrameDesign", sid: str, spos: float, r: float) -> Optional[str]:
@@ -1614,8 +1665,9 @@ def _hole_near(design: "FrameDesign", sid: str, spos: float, r: float) -> Option
 
 
 def split_stick(design: "FrameDesign", sid: str, max_length: float = SPLIT_MAX_LENGTH,
-                splice_length: float = SPLICE_LENGTH, holes_per_side: int = 1,
-                hole_diameter: float = DEFAULT_HOLE_DIAMETER) -> SplitResult:
+                splice_length: float = SPLICE_LENGTH, holes_per_side="1-1",
+                hole_diameter: float = DEFAULT_HOLE_DIAMETER,
+                hole_gap: float = SPLICE_HOLE_GAP) -> SplitResult:
     """Cut a too-long stick into butted pieces with a splice over each joint.
 
     Coordinates are along the stick on its total length: 0 = start outer
@@ -1632,7 +1684,11 @@ def split_stick(design: "FrameDesign", sid: str, max_length: float = SPLIT_MAX_L
       (L1->L2, L2->L3 else L1, L3->L2). If every choice overlaps a stick,
       the splice is still made on the first choice and a warning names
       the stick.
-    * Splice holes: ``holes_per_side`` (1 or 2) each side of the joint;
+    * Splice holes: ``holes_per_side`` = "L-R" (1-1, 1-2, 2-1, 2-2), the
+      number of holes on the left (start) / right (end) side of the joint.
+      1 hole: on the splice's cap centre; 2 holes: that one plus one
+      ``hole_gap`` mm closer to the joint (warnings if too close to the
+      butt face or to each other). A side with 1 hole is a hinge;
       each gets a matching linked hole in the piece under it (= a pin);
       where the piece already has a hole that would clash (e.g. a short
       last piece's end hole), the splice hole links to that one instead.
@@ -1650,9 +1706,12 @@ def split_stick(design: "FrameDesign", sid: str, max_length: float = SPLIT_MAX_L
         raise ValueError(f"{sid} is already a split piece")
     try:
         max_length, splice_length = float(max_length), float(splice_length)
-        holes_per_side = int(holes_per_side)
-    except (TypeError, ValueError):
-        raise ValueError("Max length, splice length and holes per side must be numbers")
+        hole_gap = float(hole_gap)
+        hole_mode = parse_hole_mode(holes_per_side)
+    except (TypeError, ValueError) as e:
+        if isinstance(e, ValueError) and "Holes must" in str(e):
+            raise
+        raise ValueError("Max length, splice length and hole gap must be numbers")
     if not (math.isfinite(max_length) and max_length > 0):
         raise ValueError("Max length must be a positive number")
     if not math.isfinite(splice_length) or splice_length <= 0:
@@ -1660,12 +1719,21 @@ def split_stick(design: "FrameDesign", sid: str, max_length: float = SPLIT_MAX_L
     if splice_length > max_length + 1e-9:
         raise ValueError("Splice length must not be more than the max length")
     R = st.cap_radius
-    offs = splice_hole_positions(splice_length, R, hole_diameter, holes_per_side)
+    side_offs = [splice_side_layout(splice_length, R, hole_diameter, n, hole_gap) for n in hole_mode]
     total = design.stick_length(sid)
     if total <= max_length + 1e-6:
         raise ValueError(f"{sid} is {total:.1f} mm, already within {max_length:g} mm")
     min_piece = max(2.0 * R, splice_length / 2.0)
     joints, warnings = split_joints(total, max_length, min_piece)
+    sides = {name: [x[0].upper() + x[1:] for x in w] for (_, w), name in zip(side_offs, ("left", "right"))}
+    seen = []
+    for name in ("left", "right"):
+        for x in sides[name]:
+            if x not in seen:
+                seen.append(x)
+    for x in seen:
+        where = [n for n in ("left", "right") if x in sides[n]]
+        warnings.append(x + f" ({' and '.join(where)} side)")
     if max_length > design.usable_length + 1e-6:
         warnings.append(f"Max length {max_length:g} mm is more than the usable stock "
                         f"{design.usable_length:g} mm: pieces will be too long")
@@ -1725,6 +1793,8 @@ def split_stick(design: "FrameDesign", sid: str, max_length: float = SPLIT_MAX_L
             ss.span = [j - splice_length / 2.0, j + splice_length / 2.0]
             ss.line_ext = [k0, k1]
             ss.ends = ["round", "round"]
+            ss.splice_holes = f"{hole_mode[0]}-{hole_mode[1]}"
+            ss.splice_gap = hole_gap if 2 in hole_mode else None
             choices = SPLICE_LAYERS[st.layer]
             chosen, blockers = None, []
             for layer in choices:
@@ -1743,7 +1813,7 @@ def split_stick(design: "FrameDesign", sid: str, max_length: float = SPLIT_MAX_L
                 what = "; ".join(f"L{l}: {', '.join(h)}" for l, h in blockers)
                 warnings.append(f"Splice {sp} at {j:g} mm overlaps {what} (kept on L{choices[0]})")
             a_s = ss.span[0] + R                      # splice axis start (round end)
-            for side, piece in ((-1, pieces[k]), (1, pieces[k + 1])):
+            for (side, piece), (offs, _) in zip(((-1, pieces[k]), (1, pieces[k + 1])), side_offs):
                 for off in offs:
                     spos = j + side * off
                     near = _hole_near(design, piece, spos, hole_diameter / 2.0)

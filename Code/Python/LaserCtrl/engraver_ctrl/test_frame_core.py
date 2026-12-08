@@ -27,6 +27,7 @@ from engraver_ctrl.frame_core import (
     perimeter_param,
     point_in_convex,
     project_to_perimeter,
+    parse_hole_mode,
     sample_design,
     set_stick_length,
     split_joints,
@@ -981,6 +982,70 @@ class SplitTests(unittest.TestCase):
         dup = duplicate_stick(d, res.pieces[1])
         self.assertEqual(d.sticks[dup.sid].ends, d.sticks[res.pieces[1]].ends)
         self.assertAlmostEqual(d.stick_length(dup.sid), d.stick_length(res.pieces[1]), delta=0.5)
+
+
+class SpliceHoleModeTests(unittest.TestCase):
+    def split(self, mode, gap=10.0, length=200):
+        d = FrameDesign(260, 60)
+        sid, _, _ = long_stick(d, length, holes=False)
+        res = split_stick(d, sid, holes_per_side=mode, hole_gap=gap)
+        sp = res.splices[0]
+        xs = sorted(round(d.hole_xy(sp, h)[0] - 10, 3) for h in d.sticks[sp].holes)
+        return d, res, xs
+
+    def test_modes_default_positions(self):
+        want = {"1-1": [86, 114], "1-2": [86, 104, 114], "2-1": [86, 96, 114],
+                "2-2": [86, 96, 104, 114]}
+        for mode, xs in want.items():
+            d, res, got = self.split(mode)
+            self.assertEqual(got, xs, mode)
+            self.assertEqual(res.warnings, [], mode)
+            self.assertEqual(errors(d), [], mode)
+            sp = d.sticks[res.splices[0]]
+            self.assertEqual(sp.splice_holes, mode)
+            # every splice hole is pinned to the piece under it
+            pins = [p for p in d.pins() if sp.id in p.sticks]
+            self.assertEqual(len(pins), len(xs), mode)
+            self.assertTrue(all(len(p.sticks) == 2 for p in pins), mode)
+
+    def test_gap_change(self):
+        self.assertEqual(self.split("2-2", 6)[2], [86, 92, 108, 114])
+        self.assertEqual(self.split("1-2", 4)[2], [86, 110, 114])
+
+    def test_margin_warnings_and_refusal(self):
+        d, res, xs = self.split("2-2", 12)
+        self.assertEqual(xs, [86, 98, 102, 114])
+        self.assertTrue(any("butt face" in w and "left and right" in w for w in res.warnings))
+        d, res, xs = self.split("1-2", 12)
+        self.assertTrue(any("(right side)" in w for w in res.warnings))
+        d, res, xs = self.split("2-2", 13)
+        self.assertTrue(any("crosses the butt face" in w for w in res.warnings))
+        before = None
+        d = FrameDesign(260, 60)
+        sid, _, _ = long_stick(d, 200, holes=False)
+        before = d.to_dict()
+        for mode, gap in (("2-2", 15), ("2-2", 0), ("3-1", 10), ("x", 10)):
+            with self.assertRaises(ValueError):
+                split_stick(d, sid, holes_per_side=mode, hole_gap=gap)
+            self.assertEqual(d.to_dict(), before)
+        self.assertEqual(parse_hole_mode(2), (2, 2))
+
+    def test_rigidity_per_side(self):
+        ranks = {m: self.split(m)[0].rigidity() for m in ("1-1", "1-2", "2-1", "2-2")}
+        self.assertLess(ranks["1-1"][0], ranks["1-1"][1])         # hinges on both sides
+        self.assertEqual(ranks["1-2"], ranks["2-1"])
+        self.assertLess(ranks["1-2"][0], ranks["1-2"][1])         # hinge on the 1-hole side
+        self.assertEqual(ranks["2-2"][0], ranks["2-2"][1])        # stiff
+
+    def test_json_round_trip_mode(self):
+        d, res, _ = self.split("2-1", 8)
+        data = json.loads(d.to_json())
+        sp = [x for x in data["sticks"] if x["id"] == res.splices[0]][0]
+        self.assertEqual((sp["splice_holes"], sp["splice_gap"]), ("2-1", 8.0))
+        self.assertFalse(any("splice_holes" in x for x in data["sticks"] if x["id"] != res.splices[0]))
+        self.assertEqual(FrameDesign.from_dict(data).to_dict(), d.to_dict())
+        dup = duplicate_stick(d, res.splices[0])
+        self.assertEqual(d.sticks[dup.sid].splice_holes, "2-1")
 
 
 if __name__ == "__main__":
