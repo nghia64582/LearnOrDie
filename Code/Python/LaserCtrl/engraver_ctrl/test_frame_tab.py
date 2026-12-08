@@ -549,6 +549,42 @@ class FrameTabTests(unittest.TestCase):
         self.assertTrue(warn.called)
         self.assertEqual(tab2.design.sticks[res.splices[0]].splice_gap, 13.0)
 
+    def test_stick_drag_into_corner_keeps_length_one_undo(self):
+        tab = self.make_tab()
+        d = tab.design
+        d.resize(160, 60)
+        a = d.add_point(20, 0)
+        b = d.add_point(100, 0)
+        sid = d.add_stick(a, b, 1)
+        tab.refresh()
+        L = d.stick_length(sid)
+        n_undo = len(tab._undo)
+        tab.click_select(60, 0)
+        self.assertEqual(tab._drag["sel"], ("stick", sid))
+        for x in (90, 120, 150, 190):
+            tab.drag_to(x, 0)
+            self.assertAlmostEqual(d.stick_length(sid), L, places=6)
+        self.assertEqual(d.point_xy(b), (160, 0))
+        self.assertIn("corner", tab.status_var.get())
+        tab._on_release(None)
+        self.assertEqual(len(tab._undo), n_undo + 1)
+        tab.undo()
+        self.assertEqual(tab.design.point_xy(b), (100, 0))
+
+    def test_point_drag_may_change_length(self):
+        tab = self.make_tab()
+        d = tab.design
+        d.resize(160, 60)
+        a = d.add_point(20, 0)
+        b = d.add_point(100, 0)
+        sid = d.add_stick(a, b, 1)
+        tab.refresh()
+        tab.click_select(100, 0)
+        self.assertEqual(tab._drag["sel"], ("point", b))
+        tab.drag_to(130, 0)
+        self.assertAlmostEqual(d.stick_length(sid), 122.0)
+        tab._on_release(None)
+
 
 if __name__ == "__main__":
     unittest.main()

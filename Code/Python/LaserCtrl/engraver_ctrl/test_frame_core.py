@@ -25,11 +25,13 @@ from engraver_ctrl.frame_core import (
     matrix_rank,
     perimeter_from_param,
     perimeter_param,
+    rigid_stick_drag,
     point_in_convex,
     project_to_perimeter,
     parse_hole_mode,
     sample_design,
     set_stick_length,
+    stick_group,
     split_joints,
     split_stick,
 )
@@ -1046,6 +1048,107 @@ class SpliceHoleModeTests(unittest.TestCase):
         self.assertEqual(FrameDesign.from_dict(data).to_dict(), d.to_dict())
         dup = duplicate_stick(d, res.splices[0])
         self.assertEqual(d.sticks[dup.sid].splice_holes, "2-1")
+
+
+class RigidDragTests(unittest.TestCase):
+    def drag(self, d, sid, delta, orig=None):
+        st = d.sticks[sid]
+        orig = orig or {p: d.point_state(p) for p in (st.start, st.end)}
+        res = rigid_stick_drag(d, sid, orig, delta)
+        d.apply_positions(res.positions)
+        return res
+
+    def test_horizontal_stick_stops_at_corner_with_length_unchanged(self):
+        d = FrameDesign(160, 60)
+        a = d.add_point(20, 0)
+        b = d.add_point(100, 0)
+        sid = d.add_stick(a, b, 1)
+        L = d.stick_length(sid)
+        orig = {p: d.point_state(p) for p in (a, b)}
+        res = self.drag(d, sid, (50, 0), orig)
+        self.assertFalse(res.length_limited)
+        self.assertEqual((d.point_xy(a), d.point_xy(b)), ((70, 0), (150, 0)))
+        res = self.drag(d, sid, (90, 0), orig)           # right end would pass the corner
+        self.assertTrue(res.length_limited)
+        self.assertEqual(d.point_xy(b), (160, 0))        # stops right at the corner
+        self.assertEqual(d.point_xy(a), (80, 0))
+        self.assertAlmostEqual(d.stick_length(sid), L, places=6)
+        res = self.drag(d, sid, (30, 0), orig)           # back again: free
+        self.assertFalse(res.length_limited)
+        self.assertEqual(d.point_xy(a), (50, 0))
+
+    def test_diagonal_between_adjacent_edges_keeps_length(self):
+        d = FrameDesign(200, 80)
+        a = d.add_point(0, 30, edge="left")
+        b = d.add_point(150, 80, edge="top")
+        sid = d.add_stick(a, b, 1)
+        L = d.stick_length(sid)
+        orig = {p: d.point_state(p) for p in (a, b)}
+        for delta in ((10, 0), (40, 0), (0, 15), (0, -20), (-15, 5), (25, -10)):
+            res = self.drag(d, sid, delta, orig)
+            self.assertAlmostEqual(d.stick_length(sid), L, places=5, msg=str(delta))
+            self.assertEqual({d.points[a].edge, d.points[b].edge}, {"left", "top"})
+        # dragging down: the left end reaches the bottom-left corner -> stop there
+        res = self.drag(d, sid, (0, -60), orig)
+        self.assertTrue(res.length_limited)
+        self.assertAlmostEqual(d.point_xy(a)[1], 0.0, places=6)
+        self.assertAlmostEqual(d.stick_length(sid), L, places=5)
+
+    def test_opposite_edges_vertical_drag_stops_at_corner(self):
+        d = FrameDesign(200, 80)
+        a = d.add_point(0, 10, edge="left")
+        b = d.add_point(200, 30, edge="right")
+        sid = d.add_stick(a, b, 1)
+        L = d.stick_length(sid)
+        res = self.drag(d, sid, (0, 70))
+        self.assertTrue(res.length_limited)
+        self.assertAlmostEqual(d.point_xy(b)[1], 80.0, places=6)
+        self.assertAlmostEqual(d.point_xy(a)[1], 60.0, places=6)
+        self.assertAlmostEqual(d.stick_length(sid), L, places=6)
+
+    def test_split_group_keeps_all_lengths(self):
+        d = FrameDesign(260, 60)
+        a = d.add_point(16, 0)
+        b = d.add_point(214, 0)
+        sid = d.add_stick(a, b, 1)
+        split_stick(d, sid)
+        before = {k: d.stick_length(k) for k in d.sticks}
+        res = self.drag(d, "S2", (80, 0))
+        self.assertTrue(res.length_limited)
+        self.assertEqual(d.point_xy(b), (260, 0))
+        for k, L in before.items():
+            self.assertAlmostEqual(d.stick_length(k), L, places=6, msg=k)
+        self.assertEqual(sorted(stick_group(d, "S3")), sorted(d.sticks))
+
+    def test_same_layer_collision_still_stops_flush(self):
+        d = FrameDesign(200, 80)
+        a = d.add_point(30, 0)
+        b = d.add_point(50, 80, edge="top")
+        sid = d.add_stick(a, b, 2)
+        d.add_stick(d.add_point(110, 0), d.add_point(125, 80, edge="top"), 2)
+        L = d.stick_length(sid)
+        res = self.drag(d, sid, (120, 0))
+        self.assertTrue(res.blocked)
+        self.assertIn("S2", res.blockers)
+        self.assertAlmostEqual(d.stick_length(sid), L, places=6)
+        self.assertNotIn("collision", [i.code for i in d.validate()])
+        # other layer passes
+        d2 = FrameDesign(200, 80)
+        a = d2.add_point(30, 0)
+        b = d2.add_point(50, 80, edge="top")
+        sid = d2.add_stick(a, b, 2)
+        d2.add_stick(d2.add_point(110, 0), d2.add_point(125, 80, edge="top"), 3)
+        res = self.drag(d2, sid, (120, 0))
+        self.assertFalse(res.blocked)
+
+    def test_design_unchanged_by_query(self):
+        d = FrameDesign(160, 60)
+        a = d.add_point(20, 0)
+        b = d.add_point(100, 0)
+        sid = d.add_stick(a, b, 1)
+        before = d.to_dict()
+        rigid_stick_drag(d, sid, {p: d.point_state(p) for p in (a, b)}, (90, 0))
+        self.assertEqual(d.to_dict(), before)
 
 
 if __name__ == "__main__":

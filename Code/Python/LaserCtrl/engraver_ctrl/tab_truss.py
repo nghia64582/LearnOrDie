@@ -29,7 +29,9 @@ from engraver_ctrl.frame_core import (
     origins_for,
     point_in_convex,
     project_to_perimeter,
+    rigid_stick_drag,
     sample_design,
+    stick_group,
     set_stick_length,
     split_stick,
 )
@@ -119,6 +121,10 @@ Sticks
     blocker flashes red). Sticks already overlapping when the
     drag starts (e.g. sharing an end point) are not blocked;
     other layers pass freely.
+    Dragging a whole stick (or a split group) never changes its
+    length: if one end reaches a frame corner and cannot go on,
+    the whole stick stops there (it flashes). Dragging a single
+    end point can still change the length.
 
 Checks
   Errors: too long, hole outside the stick, holes overlapping,
@@ -724,6 +730,7 @@ class TrussTab(tk.Frame):
         elif sel[0] == "stick":
             s = d.sticks[sel[1]]
             drag["orig"] = {p: d.point_xy(p) for p in (s.start, s.end)}
+            drag["orig_state"] = {p: d.point_state(p) for p in (s.start, s.end)}
         elif sel[0] == "hole":
             h = d.get_hole(sel[1], sel[2])
             if h.point is not None:
@@ -744,12 +751,17 @@ class TrussTab(tk.Frame):
             e, t, _, _ = project_to_perimeter(d.width, d.height, x, y, snap=EDGE_SNAP)
             target = {pid: (e, t)}
         elif sel[0] == "stick":
+            # rigid drag from the positions at drag start: length stays the same
             dx = round(wx - dr["start"][0])
             dy = round(wy - dr["start"][1])
-            target = {}
-            for pid, (ox, oy) in dr["orig"].items():
-                e, t, _, _ = project_to_perimeter(d.width, d.height, ox + dx, oy + dy, snap=EDGE_SNAP)
-                target[pid] = (e, t)
+            rr = rigid_stick_drag(d, sel[1], dr["orig_state"], (dx, dy),
+                                  dr.get("ignore", frozenset()))
+            d.apply_positions(rr.positions)
+            if rr.blocked:
+                self._flash_blockers(rr.blockers)
+            elif rr.length_limited:
+                self._flash_blockers(stick_group(d, sel[1]))
+                self.status_var.set("Stopped at the frame corner: the stick keeps its length.")
         elif sel[0] == "hole":
             # offset holes slide along their stick (no stick moves, nothing to block)
             sid, hid = sel[1], sel[2]

@@ -1157,6 +1157,7 @@ class MoveResult:
     fraction: float = 1.0                     # share of the requested move done
 
 
+
 def perimeter_param(width: float, height: float, edge: str, t: float) -> float:
     """Arc length around the frame (bottom L->R, right B->T, top R->L, left T->B)."""
     W, H = float(width), float(height)
@@ -1210,6 +1211,20 @@ def _stick_hits(design: "FrameDesign", moved_sticks: Sequence[str], ignore) -> L
                     convex_overlap_depth(poly(a), poly(b)) > COLLISION_DEPTH:
                 hits.append((a, b))
     return hits
+
+
+LENGTH_TOL = 1e-5       # mm: length change that counts as "changed" while dragging
+
+
+def stick_group(design: "FrameDesign", sid: str) -> List[str]:
+    """The stick and, if it is a split piece or splice, every piece and
+    splice of the same line (they share the line's two frame points)."""
+    s = design.sticks[sid]
+    if not s.is_piece:
+        return [sid]
+    key = frozenset((s.start, s.end))
+    return [o for o, st in design.sticks.items()
+            if st.is_piece and frozenset((st.start, st.end)) == key]
 
 
 def limit_move(design: "FrameDesign", target: Dict[str, Tuple[str, float]],
@@ -1287,6 +1302,218 @@ def limit_move(design: "FrameDesign", target: Dict[str, Tuple[str, float]],
         if not blockers:
             blockers = [sid for pair in bad_hits for sid in pair if sid not in blockers]
         return MoveResult(at(lo), True, blockers, lo)
+    finally:
+        for pid, (edge, off, origin) in saved.items():
+            pt = design.points[pid]
+            pt.edge, pt.offset, pt.origin = edge, off, origin
+
+
+# ---------------------------------------------------------------------------
+# Dragging a whole stick without changing its length
+# ---------------------------------------------------------------------------
+
+RIGID_STEP = 1.0        # mm of mouse travel per integration step
+CORNER_TOL = 1e-7
+
+
+def _edge_dir(edge: str) -> Vec:
+    """Unit vector along the edge in the direction of increasing t."""
+    return (1.0, 0.0) if edge in ("bottom", "top") else (0.0, 1.0)
+
+
+def _rigid_velocities(pa: Vec, ea: str, pb: Vec, eb: str, v: Vec) -> Tuple[Vec, Vec]:
+    """Velocities of the two ends for the rigid motion (translation +
+    rotation) of the stick that follows the mouse velocity ``v`` best while
+    each end slides along its own edge."""
+    ta, tb = _edge_dir(ea), _edge_dir(eb)
+    dx, dy = pb[0] - pa[0], pb[1] - pa[1]
+    L = math.hypot(dx, dy)
+    u = (dx / L, dy / L) if L > 1e-12 else (1.0, 0.0)
+    # end velocities alpha*ta, beta*tb; rigidity: (vb - va) . u = 0
+    c1 = -_dot(ta, u)
+    c2 = _dot(tb, u)
+    tav, tbv = _dot(ta, v), _dot(tb, v)
+    if abs(c2) > 1e-12:
+        k = -c1 / c2
+        alpha = (tav + k * tbv) / (1.0 + k * k)
+        beta = k * alpha
+    elif abs(c1) > 1e-12:
+        alpha, beta = 0.0, tbv
+    else:
+        alpha, beta = tav, tbv
+    return (alpha * ta[0], alpha * ta[1]), (beta * tb[0], beta * tb[1])
+
+
+@dataclass
+class RigidDragResult:
+    positions: Dict[str, Tuple[str, float]]
+    blocked: bool = False                 # stopped by a same-layer stick
+    blockers: List[str] = field(default_factory=list)
+    length_limited: bool = False          # stopped at a frame corner / edge end
+
+
+def rigid_stick_drag(design: "FrameDesign", sid: str,
+                     orig: Dict[str, Tuple[str, float]], delta: Vec,
+                     ignore_pairs=frozenset(), step: float = RIGID_STEP) -> RigidDragResult:
+    """Where the two end points of ``sid`` go when the whole stick is dragged
+    by ``delta`` (mouse movement since the drag started).
+
+    ``orig`` = {pid: (edge, t)} of the stick's start and end at drag start.
+    The stick moves as a rigid body: each end slides along its own edge,
+    both ends move by whatever amounts keep the distance between them (so
+    the stick's length, and every piece/splice length of a split group)
+    constant. An end never turns a corner onto the next edge: when an end
+    reaches the end of its edge, the whole move stops there
+    (``length_limited``). Same-layer collisions stop the move flush, as in
+    ``limit_move``. The design is left unchanged.
+    """
+    st = design.sticks[sid]
+    a, b = st.start, st.end
+    W, H = design.width, design.height
+    group = stick_group(design, sid)
+    ignore = frozenset(tuple(sorted(p)) for p in ignore_pairs)
+    saved = {pid: (design.points[pid].edge, design.points[pid].offset, design.points[pid].origin)
+             for pid in (a, b)}
+
+    def set_state(state):
+        for pid in (a, b):
+            design._assign_point(pid, state[pid][0], state[pid][1], keep_origin=True)
+
+    def xy(pid):
+        return design.point_xy(pid)
+
+    start = {pid: tuple(orig[pid]) for pid in (a, b)}
+    axis0 = None
+    try:
+        set_state(start)
+        axis0 = design.line_axis(sid)[3]
+
+        prefer_fixed = None
+
+        def restore_length(tol: float = LENGTH_TOL) -> bool:
+            nonlocal prefer_fixed
+            """Move end b (else a) along its edge so the axis length is axis0."""
+            order = [(b, a), (a, b)]
+            if prefer_fixed is not None:
+                order.sort(key=lambda pair: 0 if pair[1] == prefer_fixed else 1)
+            for mover, anchor in order:
+                if abs(design.line_axis(sid)[3] - axis0) <= tol:
+                    return True
+                edge = design.points[mover].edge
+                cands = [c for c in perimeter_points_at_distance(W, H, xy(anchor), axis0)
+                         if c[0] == edge]
+                if not cands:
+                    continue
+                here = xy(mover)
+                best = min(cands, key=lambda c: _dist(c[2], here))
+                design._assign_point(mover, edge, best[1], keep_origin=True)
+            return abs(design.line_axis(sid)[3] - axis0) <= tol
+
+        def advance(state, v) -> Tuple[Dict[str, Tuple[str, float]], bool]:
+            """One small rigid step. -> (state, hit_corner)."""
+            set_state(state)
+            va, vb = _rigid_velocities(xy(a), state[a][0], xy(b), state[b][0], v)
+            new = {}
+            corner = False
+            for pid, vel in ((a, va), (b, vb)):
+                edge = state[pid][0]
+                e_dir = _edge_dir(edge)
+                dt = _dot(vel, e_dir)
+                t_new = state[pid][1] + dt
+                L = design.edge_length(edge)
+                if t_new < -CORNER_TOL or t_new > L + CORNER_TOL:
+                    corner = True
+                new[pid] = (edge, max(0.0, min(L, t_new)))
+            if corner:
+                return state, True
+            set_state(new)
+            if not restore_length():
+                return state, True
+            return {pid: design.point_state(pid) for pid in (a, b)}, False
+
+        travel = math.hypot(*delta)
+        n = max(1, min(4000, int(math.ceil(travel / max(step, 1e-3)))))
+        dv = (delta[0] / n, delta[1] / n)
+        samples = [start]           # configurations along the drag, in order
+        length_limited = False
+        state = start
+        for _ in range(n):
+            nxt, corner = advance(state, dv)
+            if corner:
+                # stop right where the end reaches the end of its edge
+                length_limited = True
+                lo, hi = 0.0, 1.0
+                best = state
+                for _ in range(30):
+                    mid = (lo + hi) / 2.0
+                    cand, c2 = advance(state, (dv[0] * mid, dv[1] * mid))
+                    if c2:
+                        hi = mid
+                    else:
+                        lo, best = mid, cand
+                if best is not state:
+                    # land exactly on the edge end (no 1e-7 leftovers)
+                    snapped = {}
+                    for pid in (a, b):
+                        e_, t_ = best[pid]
+                        Le = design.edge_length(e_)
+                        if abs(t_) < 1e-6:
+                            t_ = 0.0
+                        elif abs(t_ - Le) < 1e-6:
+                            t_ = Le
+                        snapped[pid] = (e_, t_)
+                    set_state(snapped)
+                    prefer_fixed = next((pid for pid in (a, b)
+                                         if snapped[pid][1] in (0.0, design.edge_length(snapped[pid][0]))), None)
+                    restore_length(0.0)       # the other end follows exactly
+                    prefer_fixed = None
+                    snapped = {pid: design.point_state(pid) for pid in (a, b)}
+                    if abs(design.line_axis(sid)[3] - axis0) <= LENGTH_TOL:
+                        best = snapped
+                    samples.append(best)
+                break
+            samples.append(nxt)
+            state = nxt
+
+        # collisions along the path: last configuration before the first overlap
+        blocked, blockers = False, []
+        chosen = samples[-1]
+
+        samples_dv = dv
+
+        def along(s1, f):
+            """Configuration a fraction f of the way from sample s1 to the next
+            one, following the rigid (length-preserving) motion."""
+            if f <= 0.0:
+                return s1
+            cand, _corner = advance(s1, (samples_dv[0] * f, samples_dv[1] * f))
+            return cand
+
+        def hits(state):
+            set_state(state)
+            return _stick_hits(design, group, ignore)
+
+        for i in range(1, len(samples)):
+            h = hits(samples[i])
+            if not h:
+                continue
+            lo, hi = 0.0, 1.0
+            while (hi - lo) > 0.01:
+                mid = (lo + hi) / 2.0
+                if hits(along(samples[i - 1], mid)):
+                    hi = mid
+                else:
+                    lo = mid
+            chosen = along(samples[i - 1], lo)
+            blocked = True
+            for x, y in h:
+                for z in (x, y):
+                    if z not in group and z not in blockers:
+                        blockers.append(z)
+            if not blockers:
+                blockers = [z for pair in h for z in pair if z not in blockers]
+            break
+        return RigidDragResult(dict(chosen), blocked, blockers, length_limited)
     finally:
         for pid, (edge, off, origin) in saved.items():
             pt = design.points[pid]
