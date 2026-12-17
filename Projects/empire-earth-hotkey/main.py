@@ -29,12 +29,12 @@ SCREEN_H = 1200
 # Tọa độ đích cần click phải: ô unit ở góc dưới bên trái (loại unit khỏi group)
 TARGET_X = 28
 TARGET_Y = 1166
-SLAM_BOTTOM_LEFT = True  # True nếu đích gần góc dưới-trái: đập thẳng về (0, 1199) trước
+SLAM_BOTTOM_LEFT = False  # True: đập thẳng về góc dưới-trái (0, 1199) trước khi move_to tới đích
 
 # Tham số vòng lặp tinh chỉnh
 GAIN = 1.185      # Số pixel game đi được trên mỗi đơn vị SendInput (đo từ log F9: +199 -> +236 px)
 TOLERANCE = 3     # Sai số cho phép (pixel)
-MAX_ITERS = 4     # Số nhịp tinh chỉnh tối đa
+MAX_ITERS = 6     # Số nhịp tinh chỉnh tối đa
 
 SCAN_SECONDS = 2.0        # Thời gian lắc chuột khi F7 quét RAM
 SCAN_INTERVAL = 0.02      # Chu kỳ lấy mẫu khi quét
@@ -325,7 +325,7 @@ def on_trigger():
     try:
         orig_x, orig_y, _ = get_pos()
 
-        # 1. Di chuyển tới đích
+        # 1. Di chuyển tới đích bằng phản hồi RAM (giống F9)
         if SLAM_BOTTOM_LEFT:
             send_move(-3500, 3500)  # đập về góc dưới-trái (0, 1199)
             time.sleep(0.025)
@@ -334,20 +334,18 @@ def on_trigger():
                 send_move(TARGET_X / GAIN, (TARGET_Y - (SCREEN_H - 1)) / GAIN)
                 wait_for_update(ts_before, timeout=0.06)
                 time.sleep(0.015)
-        move_to(TARGET_X, TARGET_Y)  # tinh chỉnh chính xác bằng RAM
+        move_to(TARGET_X, TARGET_Y)
+        at_x, at_y, _ = get_pos()
 
+        # 2. Click phải (loại unit khỏi group), chờ game xử lý xong UI
         time.sleep(0.015)
-
-        # 2. Click phải (loại unit khỏi group)
         send_right_click()
-        time.sleep(0.015)
+        time.sleep(0.035)
 
-        # 3. Nhảy nhanh một phát gần về vị trí cũ rồi tinh chỉnh chính xác bằng RAM
-        _, _, ts_before = get_pos()
-        send_move((orig_x - TARGET_X) / GAIN, (orig_y - TARGET_Y) / GAIN)
-        wait_for_update(ts_before, timeout=0.08)
-        time.sleep(0.02)
+        # 3. Quay về vị trí cũ bằng đúng cơ chế move_to như F9
         move_to(orig_x, orig_y)
+        back_x, back_y, _ = get_pos()
+        print(f"[Q] orig=({orig_x},{orig_y}) -> target=({at_x},{at_y}) -> back=({back_x},{back_y})")
     finally:
         macro_lock.release()
 
