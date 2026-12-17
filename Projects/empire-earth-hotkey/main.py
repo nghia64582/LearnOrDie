@@ -32,9 +32,9 @@ TARGET_Y = 1166
 SLAM_BOTTOM_LEFT = True  # True nếu đích gần góc dưới-trái: đập thẳng về (0, 1199) trước
 
 # Tham số vòng lặp tinh chỉnh
-GAIN = 1.25       # Hệ số chia bước (tăng nếu bị lố, giảm nếu đi hơi chậm)
+GAIN = 1.185      # Số pixel game đi được trên mỗi đơn vị SendInput (đo từ log F9: +199 -> +236 px)
 TOLERANCE = 3     # Sai số cho phép (pixel)
-MAX_ITERS = 15    # Số nhịp tinh chỉnh tối đa
+MAX_ITERS = 4     # Số nhịp tinh chỉnh tối đa
 
 SCAN_SECONDS = 2.0        # Thời gian lắc chuột khi F7 quét RAM
 SCAN_INTERVAL = 0.02      # Chu kỳ lấy mẫu khi quét
@@ -128,7 +128,7 @@ def _send_mouse(dx=0, dy=0, flags=MOUSEEVENTF_MOVE):
     user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
 
 
-def send_move(total_dx, total_dy, step=250, delay=0.002):
+def send_move(total_dx, total_dy, step=400, delay=0.004):
     rx = int(round(total_dx))
     ry = int(round(total_dy))
     while rx != 0 or ry != 0:
@@ -252,8 +252,11 @@ def poll_ram_loop():
             x, y = struct.unpack("<ii", raw)
             if (x != 0 or y != 0) and 0 <= x < SCREEN_W and 0 <= y < SCREEN_H:
                 with pos_lock:
-                    last_x, last_y = x, y
-                    last_update_ts = time.perf_counter()
+                    # Chỉ đánh dấu "có cập nhật" khi tọa độ THỰC SỰ thay đổi,
+                    # nếu không wait_for_update() sẽ trả về ngay dù game chưa vẽ lại.
+                    if (x, y) != (last_x, last_y):
+                        last_x, last_y = x, y
+                        last_update_ts = time.perf_counter()
         except Exception:
             time.sleep(0.05)
         time.sleep(0.002)
@@ -264,7 +267,7 @@ def get_pos():
         return last_x, last_y, last_update_ts
 
 
-def wait_for_update(ts_before, timeout=0.025):
+def wait_for_update(ts_before, timeout=0.08):
     deadline = time.perf_counter() + timeout
     while time.perf_counter() < deadline:
         _, _, ts_now = get_pos()
@@ -297,11 +300,15 @@ def move_to(tx, ty, verbose=False):
 
         send_move(dx, dy)
 
-        # Chờ RAM cập nhật sau cú di chuyển (tối đa 25ms)
-        updated = wait_for_update(ts_before)
+        # Chờ RAM ghi nhận cú di chuyển (tối đa 80ms)
+        updated = wait_for_update(ts_before, timeout=0.08)
+        if updated:
+            time.sleep(0.02)  # để các chunk/frame còn lại kịp ghi vào RAM
         nx, ny, _ = get_pos()
         if verbose:
             print(f"  iter {i:2d}: cur=({cx},{cy}) err=({ex:+d},{ey:+d}) send=({dx:+d},{dy:+d}) upd={updated} -> ({nx},{ny})")
+        if not updated:
+            break  # RAM không đổi thì gửi thêm cũng vô ích
 
 
 # ---------------- Hotkeys ----------------
@@ -320,13 +327,13 @@ def on_trigger():
 
         # 1. Di chuyển tới đích
         if SLAM_BOTTOM_LEFT:
-            _, _, ts_before = get_pos()
             send_move(-3500, 3500)  # đập về góc dưới-trái (0, 1199)
-            wait_for_update(ts_before)
+            time.sleep(0.025)
             if TARGET_X != 0 or TARGET_Y != SCREEN_H - 1:
                 _, _, ts_before = get_pos()
                 send_move(TARGET_X / GAIN, (TARGET_Y - (SCREEN_H - 1)) / GAIN)
-                wait_for_update(ts_before)
+                wait_for_update(ts_before, timeout=0.06)
+                time.sleep(0.015)
         move_to(TARGET_X, TARGET_Y)  # tinh chỉnh chính xác bằng RAM
 
         time.sleep(0.015)
@@ -336,8 +343,10 @@ def on_trigger():
         time.sleep(0.015)
 
         # 3. Nhảy nhanh một phát gần về vị trí cũ rồi tinh chỉnh chính xác bằng RAM
+        _, _, ts_before = get_pos()
         send_move((orig_x - TARGET_X) / GAIN, (orig_y - TARGET_Y) / GAIN)
-        time.sleep(0.012)
+        wait_for_update(ts_before, timeout=0.08)
+        time.sleep(0.02)
         move_to(orig_x, orig_y)
     finally:
         macro_lock.release()
