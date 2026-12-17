@@ -274,13 +274,18 @@ def wait_for_update(ts_before, timeout=0.025):
     return False
 
 
-def move_to(tx, ty):
-    """Di chuyển chuột tới đúng (tx, ty) bằng phản hồi trực tiếp từ RAM."""
-    for _ in range(MAX_ITERS):
+def move_to(tx, ty, verbose=False):
+    """Di chuyển chuột tới đúng (tx, ty) bằng phản hồi trực tiếp từ RAM.
+
+    verbose=True: in log từng nhịp tinh chỉnh (dùng cho F9 để chẩn đoán).
+    """
+    for i in range(1, MAX_ITERS + 1):
         cx, cy, ts_before = get_pos()
         ex = tx - cx
         ey = ty - cy
         if abs(ex) <= TOLERANCE and abs(ey) <= TOLERANCE:
+            if verbose:
+                print(f"  done at iter {i}: cur=({cx},{cy}) err=({ex:+d},{ey:+d})")
             break
 
         dx = int(round(ex / GAIN))
@@ -293,7 +298,10 @@ def move_to(tx, ty):
         send_move(dx, dy)
 
         # Chờ RAM cập nhật sau cú di chuyển (tối đa 25ms)
-        wait_for_update(ts_before)
+        updated = wait_for_update(ts_before)
+        nx, ny, _ = get_pos()
+        if verbose:
+            print(f"  iter {i:2d}: cur=({cx},{cy}) err=({ex:+d},{ey:+d}) send=({dx:+d},{dy:+d}) upd={updated} -> ({nx},{ny})")
 
 
 # ---------------- Hotkeys ----------------
@@ -336,15 +344,22 @@ def on_trigger():
 
 
 def test_center():
-    """F9: Test di chuyển chuột về đúng tâm (960, 600) bằng phản hồi RAM."""
+    """F9: Test di chuyển chuột về đúng tâm (960, 600) bằng phản hồi RAM, kèm log chẩn đoán."""
     if not is_game_active() or addr_x is None:
         return
     if not macro_lock.acquire(blocking=False):
         return
     try:
-        move_to(SCREEN_W // 2, SCREEN_H // 2)
-        x, y, _ = get_pos()
-        print(f"[F9] Da dua ve tam -> RAM doc duoc: ({x}, {y})")
+        tx, ty = SCREEN_W // 2, SCREEN_H // 2
+        sx, sy, _ = get_pos()
+        print(f"\n[F9] BEFORE: ({sx}, {sy}) -> target ({tx}, {ty})")
+
+        move_to(tx, ty, verbose=True)
+
+        ex1, ey1, _ = get_pos()
+        time.sleep(0.08)
+        ex2, ey2, _ = get_pos()
+        print(f"[F9] AFTER : ({ex1}, {ey1}) | +80ms: ({ex2}, {ey2}) | err=({tx - ex2:+d}, {ty - ey2:+d})")
     finally:
         macro_lock.release()
 
