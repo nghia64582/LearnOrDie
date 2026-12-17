@@ -30,7 +30,7 @@ SCREEN_H = 1200
 # Tọa độ đích cần click phải: ô unit ở góc dưới bên trái (loại unit khỏi group)
 TARGET_X = 28
 TARGET_Y = 1166
-GAIN = 1.20       # Số pixel game đi được trên mỗi đơn vị SendInput (đo từ log: -613/-511 = 1.200, +454/+379 = 1.198)
+GAIN = 0.741      # Số pixel game đi được trên mỗi đơn vị SendInput, đo khi đã tắt Enhance pointer precision (ratio_x=0.743, ratio_y=0.739)
 MAX_STEP = 450    # Mỗi chunk tối đa 450 đơn vị, nhỏ hơn nửa màn hình để Windows không kẹp con trỏ ở mép
 STEP_DELAY = 0.020  # 20ms giữa các chunk để game kịp đưa con trỏ OS về lại tâm (960, 600)
 

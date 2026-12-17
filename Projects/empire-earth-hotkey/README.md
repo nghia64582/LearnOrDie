@@ -14,6 +14,8 @@ python -m pip install -r requirements.txt
 
 > Dùng `python -m pip`, không dùng `py -m pip` (trên máy `py` có thể trỏ tới Python khác).
 > Nếu game chạy bằng quyền Administrator thì mở terminal bằng **Run as Administrator** để đọc được RAM và bắt được phím.
+>
+> Tắt **Enhance pointer precision** trong Windows Mouse Settings (`main.cpl` → tab **Pointer Options**) để tỉ lệ chuột tuyến tính và `Q` đi/về chính xác 100%.
 
 ## Dùng nhanh
 
@@ -39,6 +41,6 @@ Các thông số nằm ở đầu file `main.py`, mục `CẤU HÌNH`:
 
 - `TARGET_X`, `TARGET_Y`: tọa độ đích click phải (mặc định `28`, `1166`).
 - `SCREEN_W`, `SCREEN_H`: độ phân giải game (mặc định `1920`, `1200`).
-- `GAIN`: số pixel trong game đi được trên mỗi đơn vị gửi chuột (mặc định `1.20`). Tăng nếu chuột đi lố, giảm nếu chuột đi chưa tới. Có thể lấy từ `ratio_x`, `ratio_y` mà `F9` in ra.
+- `GAIN`: số pixel trong game đi được trên mỗi đơn vị gửi chuột (mặc định `0.741`, đo khi đã tắt Enhance pointer precision). Tăng nếu chuột đi lố, giảm nếu chuột đi chưa tới. Có thể lấy từ `ratio_x`, `ratio_y` mà `F9` in ra.
 - `MAX_STEP`: độ dài tối đa của mỗi bước nhỏ (mặc định `450`).
 - `STEP_DELAY`: thời gian chờ giữa các bước nhỏ, tính bằng giây (mặc định `0.020`).
