@@ -29,12 +29,7 @@ SCREEN_H = 1200
 # Tọa độ đích cần click phải: ô unit ở góc dưới bên trái (loại unit khỏi group)
 TARGET_X = 28
 TARGET_Y = 1166
-SLAM_BOTTOM_LEFT = False  # True: đập thẳng về góc dưới-trái (0, 1199) trước khi move_to tới đích
-
-# Tham số vòng lặp tinh chỉnh
-GAIN = 1.185      # Số pixel game đi được trên mỗi đơn vị SendInput (đo từ log F9: +199 -> +236 px)
-TOLERANCE = 3     # Sai số cho phép (pixel)
-MAX_ITERS = 6     # Số nhịp tinh chỉnh tối đa
+GAIN = 1.185      # Số pixel game đi được trên mỗi đơn vị SendInput (chỉnh theo ratio in ra từ F9)
 
 SCAN_SECONDS = 2.0        # Thời gian lắc chuột khi F7 quét RAM
 SCAN_INTERVAL = 0.02      # Chu kỳ lấy mẫu khi quét
@@ -126,19 +121,6 @@ def is_game_active():
 def _send_mouse(dx=0, dy=0, flags=MOUSEEVENTF_MOVE):
     inp = INPUT(type=INPUT_MOUSE, mi=MOUSEINPUT(dx=dx, dy=dy, mouseData=0, dwFlags=flags, time=0, dwExtraInfo=0))
     user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
-
-
-def send_move(total_dx, total_dy, step=400, delay=0.004):
-    rx = int(round(total_dx))
-    ry = int(round(total_dy))
-    while rx != 0 or ry != 0:
-        cx = max(-step, min(step, rx))
-        cy = max(-step, min(step, ry))
-        _send_mouse(cx, cy, MOUSEEVENTF_MOVE)
-        rx -= cx
-        ry -= cy
-        if rx != 0 or ry != 0:
-            time.sleep(delay)
 
 
 def send_right_click():
@@ -252,8 +234,6 @@ def poll_ram_loop():
             x, y = struct.unpack("<ii", raw)
             if (x != 0 or y != 0) and 0 <= x < SCREEN_W and 0 <= y < SCREEN_H:
                 with pos_lock:
-                    # Chỉ đánh dấu "có cập nhật" khi tọa độ THỰC SỰ thay đổi,
-                    # nếu không wait_for_update() sẽ trả về ngay dù game chưa vẽ lại.
                     if (x, y) != (last_x, last_y):
                         last_x, last_y = x, y
                         last_update_ts = time.perf_counter()
@@ -267,54 +247,10 @@ def get_pos():
         return last_x, last_y, last_update_ts
 
 
-def wait_for_update(ts_before, timeout=0.08):
-    deadline = time.perf_counter() + timeout
-    while time.perf_counter() < deadline:
-        _, _, ts_now = get_pos()
-        if ts_now > ts_before:
-            return True
-        time.sleep(0.002)
-    return False
-
-
-def move_to(tx, ty, verbose=False):
-    """Di chuyển chuột tới đúng (tx, ty) bằng phản hồi trực tiếp từ RAM.
-
-    verbose=True: in log từng nhịp tinh chỉnh (dùng cho F9 để chẩn đoán).
-    """
-    for i in range(1, MAX_ITERS + 1):
-        cx, cy, ts_before = get_pos()
-        ex = tx - cx
-        ey = ty - cy
-        if abs(ex) <= TOLERANCE and abs(ey) <= TOLERANCE:
-            if verbose:
-                print(f"  done at iter {i}: cur=({cx},{cy}) err=({ex:+d},{ey:+d})")
-            break
-
-        dx = int(round(ex / GAIN))
-        dy = int(round(ey / GAIN))
-        if dx == 0 and ex != 0:
-            dx = 1 if ex > 0 else -1
-        if dy == 0 and ey != 0:
-            dy = 1 if ey > 0 else -1
-
-        send_move(dx, dy)
-
-        # Chờ RAM ghi nhận cú di chuyển (tối đa 80ms)
-        updated = wait_for_update(ts_before, timeout=0.08)
-        if updated:
-            time.sleep(0.02)  # để các chunk/frame còn lại kịp ghi vào RAM
-        nx, ny, _ = get_pos()
-        if verbose:
-            print(f"  iter {i:2d}: cur=({cx},{cy}) err=({ex:+d},{ey:+d}) send=({dx:+d},{dy:+d}) upd={updated} -> ({nx},{ny})")
-        if not updated:
-            break  # RAM không đổi thì gửi thêm cũng vô ích
-
-
 # ---------------- Hotkeys ----------------
 
 def on_trigger():
-    """Q: Lưu vị trí hiện tại -> tới (TARGET_X, TARGET_Y) -> click phải -> quay về vị trí cũ."""
+    """Q: Lưu vị trí hiện tại -> 1 phát tới (TARGET_X, TARGET_Y) -> click phải -> 1 phát ngược lại về vị trí cũ."""
     if not is_game_active():
         return
     if addr_x is None:
@@ -324,34 +260,30 @@ def on_trigger():
         return
     try:
         orig_x, orig_y, _ = get_pos()
+        dx = int(round((TARGET_X - orig_x) / GAIN))
+        dy = int(round((TARGET_Y - orig_y) / GAIN))
 
-        # 1. Di chuyển tới đích bằng phản hồi RAM (giống F9)
-        if SLAM_BOTTOM_LEFT:
-            send_move(-3500, 3500)  # đập về góc dưới-trái (0, 1199)
-            time.sleep(0.025)
-            if TARGET_X != 0 or TARGET_Y != SCREEN_H - 1:
-                _, _, ts_before = get_pos()
-                send_move(TARGET_X / GAIN, (TARGET_Y - (SCREEN_H - 1)) / GAIN)
-                wait_for_update(ts_before, timeout=0.06)
-                time.sleep(0.015)
-        move_to(TARGET_X, TARGET_Y)
+        # 1. Một lần SendInput duy nhất tới đích (không chia nhỏ, không lặp)
+        _send_mouse(dx, dy, MOUSEEVENTF_MOVE)
+        time.sleep(0.025)
         at_x, at_y, _ = get_pos()
 
-        # 2. Click phải (loại unit khỏi group), chờ game xử lý xong UI
-        time.sleep(0.015)
+        # 2. Click phải (loại unit khỏi group)
         send_right_click()
-        time.sleep(0.035)
+        time.sleep(0.025)
 
-        # 3. Quay về vị trí cũ bằng đúng cơ chế move_to như F9
-        move_to(orig_x, orig_y)
+        # 3. Một lần SendInput ngược lại đúng vector (-dx, -dy) để về vị trí cũ
+        _send_mouse(-dx, -dy, MOUSEEVENTF_MOVE)
+        time.sleep(0.04)
         back_x, back_y, _ = get_pos()
-        print(f"[Q] orig=({orig_x},{orig_y}) -> target=({at_x},{at_y}) -> back=({back_x},{back_y})")
+
+        print(f"[Q] orig=({orig_x},{orig_y}) send=({dx:+d},{dy:+d}) -> target=({at_x},{at_y}) -> back=({back_x},{back_y})")
     finally:
         macro_lock.release()
 
 
 def test_center():
-    """F9: Test di chuyển chuột về đúng tâm (960, 600) bằng phản hồi RAM, kèm log chẩn đoán."""
+    """F9: Đo tỉ lệ di chuyển thực tế với 1 lần SendInput duy nhất về phía tâm (960, 600)."""
     if not is_game_active() or addr_x is None:
         return
     if not macro_lock.acquire(blocking=False):
@@ -359,14 +291,18 @@ def test_center():
     try:
         tx, ty = SCREEN_W // 2, SCREEN_H // 2
         sx, sy, _ = get_pos()
-        print(f"\n[F9] BEFORE: ({sx}, {sy}) -> target ({tx}, {ty})")
+        dx = int(round((tx - sx) / GAIN))
+        dy = int(round((ty - sy) / GAIN))
 
-        move_to(tx, ty, verbose=True)
+        _send_mouse(dx, dy, MOUSEEVENTF_MOVE)
+        time.sleep(0.06)
+        ex, ey, _ = get_pos()
 
-        ex1, ey1, _ = get_pos()
-        time.sleep(0.08)
-        ex2, ey2, _ = get_pos()
-        print(f"[F9] AFTER : ({ex1}, {ey1}) | +80ms: ({ex2}, {ey2}) | err=({tx - ex2:+d}, {ty - ey2:+d})")
+        print(f"[F9] BEFORE=({sx},{sy}) send=({dx:+d},{dy:+d}) -> AFTER=({ex},{ey}) err=({tx - ex:+d},{ty - ey:+d})")
+        if dx != 0 and dy != 0:
+            ratio_x = (ex - sx) / dx
+            ratio_y = (ey - sy) / dy
+            print(f"[F9] ratio_x={ratio_x:.3f} ratio_y={ratio_y:.3f} (GAIN hien tai={GAIN})")
     finally:
         macro_lock.release()
 
