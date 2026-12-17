@@ -12,6 +12,7 @@ moi lan mo lai game) va hay bi reset ve (0, 0) khi chuot dung yen, nen:
 """
 
 import ctypes
+import math
 from ctypes import wintypes
 import struct
 import threading
@@ -29,7 +30,9 @@ SCREEN_H = 1200
 # Tọa độ đích cần click phải: ô unit ở góc dưới bên trái (loại unit khỏi group)
 TARGET_X = 28
 TARGET_Y = 1166
-GAIN = 1.185      # Số pixel game đi được trên mỗi đơn vị SendInput (chỉnh theo ratio in ra từ F9)
+GAIN = 1.20       # Số pixel game đi được trên mỗi đơn vị SendInput (đo từ log: -613/-511 = 1.200, +454/+379 = 1.198)
+MAX_STEP = 450    # Mỗi chunk tối đa 450 đơn vị, nhỏ hơn nửa màn hình để Windows không kẹp con trỏ ở mép
+STEP_DELAY = 0.020  # 20ms giữa các chunk để game kịp đưa con trỏ OS về lại tâm (960, 600)
 
 SCAN_SECONDS = 2.0        # Thời gian lắc chuột khi F7 quét RAM
 SCAN_INTERVAL = 0.02      # Chu kỳ lấy mẫu khi quét
@@ -121,6 +124,31 @@ def is_game_active():
 def _send_mouse(dx=0, dy=0, flags=MOUSEEVENTF_MOVE):
     inp = INPUT(type=INPUT_MOUSE, mi=MOUSEINPUT(dx=dx, dy=dy, mouseData=0, dwFlags=flags, time=0, dwExtraInfo=0))
     user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
+
+
+def send_move_diagonal(total_dx, total_dy, max_step=MAX_STEP, step_delay=STEP_DELAY):
+    """Di chuyển theo đường thẳng tới (total_dx, total_dy), chia thành các chunk <= max_step.
+
+    Chia đều theo tỉ lệ nên tổng các chunk luôn đúng bằng (total_dx, total_dy),
+    không mất phần làm tròn, và mỗi chunk đủ nhỏ để không bị mép màn hình cắt.
+    """
+    tx = int(round(total_dx))
+    ty = int(round(total_dy))
+    if tx == 0 and ty == 0:
+        return
+    steps = max(1, math.ceil(abs(tx) / max_step), math.ceil(abs(ty) / max_step))
+    sent_x = 0
+    sent_y = 0
+    for i in range(1, steps + 1):
+        target_x = int(round(tx * i / steps))
+        target_y = int(round(ty * i / steps))
+        dx = target_x - sent_x
+        dy = target_y - sent_y
+        _send_mouse(dx, dy, MOUSEEVENTF_MOVE)
+        sent_x = target_x
+        sent_y = target_y
+        if i < steps:
+            time.sleep(step_delay)
 
 
 def send_right_click():
@@ -250,7 +278,7 @@ def get_pos():
 # ---------------- Hotkeys ----------------
 
 def on_trigger():
-    """Q: Lưu vị trí hiện tại -> 1 phát tới (TARGET_X, TARGET_Y) -> click phải -> 1 phát ngược lại về vị trí cũ."""
+    """Q: Lưu vị trí hiện tại -> tới (TARGET_X, TARGET_Y) -> click phải -> đi ngược đúng vector cũ để về vị trí cũ."""
     if not is_game_active():
         return
     if addr_x is None:
@@ -263,27 +291,24 @@ def on_trigger():
         dx = int(round((TARGET_X - orig_x) / GAIN))
         dy = int(round((TARGET_Y - orig_y) / GAIN))
 
-        # 1. Một lần SendInput duy nhất tới đích (không chia nhỏ, không lặp)
-        _send_mouse(dx, dy, MOUSEEVENTF_MOVE)
+        # 1. Di chuyển tới đích theo đường chéo, chia chunk an toàn
+        send_move_diagonal(dx, dy)
         time.sleep(0.025)
-        at_x, at_y, _ = get_pos()
 
         # 2. Click phải (loại unit khỏi group)
         send_right_click()
         time.sleep(0.025)
 
-        # 3. Một lần SendInput ngược lại đúng vector (-dx, -dy) để về vị trí cũ
-        _send_mouse(-dx, -dy, MOUSEEVENTF_MOVE)
-        time.sleep(0.04)
-        back_x, back_y, _ = get_pos()
+        # 3. Đi ngược đúng vector (-dx, -dy), cùng cách chia chunk, để về vị trí cũ
+        send_move_diagonal(-dx, -dy)
 
-        print(f"[Q] orig=({orig_x},{orig_y}) send=({dx:+d},{dy:+d}) -> target=({at_x},{at_y}) -> back=({back_x},{back_y})")
+        print(f"[Q] orig=({orig_x},{orig_y}) send=({dx:+d},{dy:+d}) -> ({TARGET_X},{TARGET_Y}) -> back")
     finally:
         macro_lock.release()
 
 
 def test_center():
-    """F9: Đo tỉ lệ di chuyển thực tế với 1 lần SendInput duy nhất về phía tâm (960, 600)."""
+    """F9: Di chuyển về tâm (960, 600) bằng send_move_diagonal và đo tỉ lệ thực tế."""
     if not is_game_active() or addr_x is None:
         return
     if not macro_lock.acquire(blocking=False):
@@ -294,7 +319,7 @@ def test_center():
         dx = int(round((tx - sx) / GAIN))
         dy = int(round((ty - sy) / GAIN))
 
-        _send_mouse(dx, dy, MOUSEEVENTF_MOVE)
+        send_move_diagonal(dx, dy)
         time.sleep(0.06)
         ex, ey, _ = get_pos()
 
