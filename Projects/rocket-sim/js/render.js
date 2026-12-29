@@ -133,24 +133,101 @@
     ctx.restore();
   }
 
-  function drawPrediction(ctx, pts, cam, w, h) {
-    if (!pts || pts.length < 2) return;
+  function drawPrediction(ctx, pred, game, cam, w, h) {
+    if (!pred || !pred.points || pred.points.length < 2) return;
+    const pts = pred.points;
+    const body = game.bodies[pred.bodyIndex];
+    if (!body || body.id !== pred.bodyId) return;
+    const rk = game.rocket;
+    const elapsed = Math.max(0, game.simTime - pred.t0);
+    const rx = rk.x - body.x, ry = rk.y - body.y;
+    const vx = rk.vx - body.vx, vy = rk.vy - body.vy;
+    const speed = Math.hypot(vx, vy);
+
+    // Bỏ các điểm đã đi qua theo thời gian mô phỏng, không tìm trên toàn bộ quỹ đạo
+    // (quỹ đạo kín có thể quay lại gần vị trí hiện tại).
+    let first = Math.max(1, Math.floor(elapsed / C.prediction.dt) + 1);
+    while (first < pts.length && pts[first].t <= elapsed) first++;
+    while (first > 1 && first - 1 < pts.length && pts[first - 1].t > elapsed) first--;
+
+    // Nếu lực đẩy hoặc lực cản làm tàu vượt thêm vài điểm đã lưu, bỏ nốt các điểm
+    // nằm ngay phía sau tàu. Luôn giữ lại điểm va chạm cuối cùng.
+    if (!rk.landed && speed > 0.5) {
+      while (first < pts.length - 1) {
+        const p = pts[first], prev = pts[first - 1];
+        const along = (p.x - rx) * vx + (p.y - ry) * vy;
+        if (along >= 0) break;
+        // Chỉ cắt các điểm gần đầu đường và cùng chiều chuyển động hiện tại.
+        const segAlong = (p.x - prev.x) * vx + (p.y - prev.y) * vy;
+        if (segAlong <= 0) break;
+        first++;
+      }
+    }
+
     ctx.save();
+    const sx = (x) => w / 2 + (body.x + x - cam.x) * cam.zoom;
+    const sy = (y) => h / 2 - (body.y + y - cam.y) * cam.zoom;
+    const last = pts[pts.length - 1];
     ctx.setLineDash([6, 6]);
     ctx.lineWidth = 1.5;
-    const n = pts.length;
-    for (let i = 1; i < n; i++) {
-      const a = pts[i - 1], b = pts[i];
-      ctx.strokeStyle = 'rgba(120,255,200,' + (0.8 * (1 - i / n) + 0.1).toFixed(3) + ')';
-      ctx.beginPath();
-      ctx.moveTo(w / 2 + (a.x - cam.x) * cam.zoom, h / 2 - (a.y - cam.y) * cam.zoom);
-      ctx.lineTo(w / 2 + (b.x - cam.x) * cam.zoom, h / 2 - (b.y - cam.y) * cam.zoom);
-      ctx.stroke();
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+
+    let px = w / 2 + (rk.x - cam.x) * cam.zoom;
+    let py = h / 2 - (rk.y - cam.y) * cam.zoom;
+
+    // Cố định pha nét đứt theo đường đã lưu để nét không chạy theo từng khung hình.
+    const k = Math.max(0, Math.min(pts.length - 1, first - 1));
+    const pa = pts[k], pb = pts[Math.min(k + 1, pts.length - 1)];
+    const f = pb.t > pa.t ? Math.max(0, Math.min(1, (elapsed - pa.t) / (pb.t - pa.t))) : 0;
+    const startDistance = pa.distance + (pb.distance - pa.distance) * f;
+
+    const total = Math.max(1e-6, last.distance - startDistance);
+    let traveled = 0;
+    let dashDistance = 0;
+
+    // Gom nhiều đoạn cùng độ trong suốt để giảm số lệnh vẽ.
+    const fadeLevels = 32;
+    let bucket = -1;
+    function flush() {
+      if (bucket < 0) return;
+      const u = bucket / (fadeLevels - 1);
+      const smooth = u * u * (3 - 2 * u);
+      const endAlpha = last.hit ? 0.4 : 0;
+      const alpha = endAlpha + (0.9 - endAlpha) * (1 - smooth);
+      if (alpha > 0) {
+        ctx.strokeStyle = 'rgba(120,255,200,' + alpha.toFixed(3) + ')';
+        ctx.stroke();
+      }
+      bucket = -1;
     }
-    const last = pts[n - 1];
-    if (last.hit) {
-      const lx = w / 2 + (last.x - cam.x) * cam.zoom, ly = h / 2 - (last.y - cam.y) * cam.zoom;
+
+    for (let i = first; i < pts.length; i++) {
+      const p = pts[i];
+      const nx = sx(p.x), ny = sy(p.y);
+      const len = Math.hypot(nx - px, ny - py);
+      if (len < 1e-6) continue;
+      const u = Math.min(1, (traveled + len * 0.5 / Math.max(cam.zoom, 1e-9)) / total);
+      const nextBucket = Math.min(fadeLevels - 1, Math.round(u * (fadeLevels - 1)));
+      if (nextBucket !== bucket) {
+        flush();
+        bucket = nextBucket;
+        ctx.beginPath();
+        ctx.moveTo(px, py);
+        ctx.lineDashOffset = -((startDistance * cam.zoom + dashDistance) % 12);
+      }
+      ctx.lineTo(nx, ny);
+      traveled += len / Math.max(cam.zoom, 1e-9);
+      dashDistance += len;
+      px = nx; py = ny;
+    }
+    flush();
+
+    if (last.hit && elapsed <= last.t) {
+      const lx = sx(last.x), ly = sy(last.y);
       ctx.setLineDash([]);
+      ctx.lineDashOffset = 0;
+      ctx.lineCap = 'butt';
       ctx.strokeStyle = 'rgba(255,90,90,0.9)';
       ctx.beginPath(); ctx.moveTo(lx - 6, ly - 6); ctx.lineTo(lx + 6, ly + 6); ctx.moveTo(lx + 6, ly - 6); ctx.lineTo(lx - 6, ly + 6); ctx.stroke();
     }
@@ -236,7 +313,7 @@
       drawOrbits(ctx, game.bodies, cam, w, h);
       for (const b of game.bodies) drawBody(ctx, b, cam, w, h);
       drawPad(ctx, game.bodies, cam, w, h);
-      if (game.state !== 'menu') drawPrediction(ctx, game.prediction, cam, w, h);
+      if (game.state !== 'menu') drawPrediction(ctx, game.prediction, game, cam, w, h);
       drawRocket(ctx, game.rocket, cam, w, h);
       drawOffscreenArrows(ctx, game.bodies, cam, w, h);
       drawMinimap(ctx, game, w, h);

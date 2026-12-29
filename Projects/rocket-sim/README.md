@@ -49,7 +49,7 @@ Lưu ý về tua thời gian:
 5. Để sang Mặt Trăng: từ quỹ đạo, đốt theo chiều bay khi Mặt Trăng ở vị trí thích hợp cho tới khi Ap chạm quỹ đạo Mặt Trăng; tới gần thì đốt ngược chiều để hãm và hạ cánh.
 6. Hạ cánh: tốc độ dưới **10 m/s** và nghiêng dưới **25°** so với phương thẳng đứng của bề mặt thì an toàn. Trên 35 m/s hoặc nghiêng quá 60° thì nổ.
 
-Đường nét đứt màu xanh là **quỹ đạo dự đoán** (chỉ tính trọng lực, bỏ qua lực đẩy và lực cản). Dấu X đỏ là chỗ sẽ va chạm.
+Đường nét đứt màu xanh là **quỹ đạo dự đoán** (chỉ tính trọng lực, bỏ qua lực đẩy và lực cản). Đường này được lưu lại và làm mới khoảng mỗi 200 ms, hoặc ngay khi thay đổi điều khiển; luôn bắt đầu từ vị trí hiện tại của tàu và được vẽ tương đối so với thiên thể chi phối để không bị rung khi Mặt Trăng hoặc Sao Hỏa di chuyển. Dấu X đỏ là chỗ sẽ va chạm.
 
 ## 4. Nhiệm vụ (tự chuyển tiếp)
 
@@ -76,7 +76,7 @@ Tất cả thông số nằm trong `js/config.js`:
 | `landing` | Ngưỡng tốc độ / độ nghiêng hạ cánh an toàn, mức hư hại |
 | `hazards` | Ngưỡng lực G, nhiệt và tốc độ mất cấu trúc |
 | `warpLevels` | Các mức tua thời gian |
-| `prediction` | Số bước và độ dài bước của đường dự đoán quỹ đạo |
+| `prediction` | Số bước tối đa, độ dài bước và chu kỳ làm mới đường dự đoán quỹ đạo |
 | `camera` | Zoom ban đầu, zoom nhỏ nhất / lớn nhất |
 | `dt` | Bước vật lý cố định |
 

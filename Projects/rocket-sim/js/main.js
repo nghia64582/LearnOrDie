@@ -182,7 +182,53 @@
   }
 
   let last = performance.now();
-  let predTimer = 0;
+
+  // Chỉ tính lại đường dự đoán theo chu kỳ, hoặc ngay khi thao tác điều khiển thay đổi.
+  function updatePrediction(now) {
+    const P = C.prediction;
+    const rk = game.rocket;
+    const old = game.prediction;
+    const body = RS.Planets.dominant(game.bodies, rk.x, rk.y);
+    const st = rk.stages[rk.stageIndex];
+    const thrusting = !!(st && rk.throttle > 0 && st.fuel > 0 && !rk.landed && !rk.crashed);
+    let refresh = !old || old.rocket !== rk || game.simTime < old.t0;
+
+    if (!refresh) {
+      const c = old.control;
+      const elapsed = game.simTime - old.t0;
+      const angleDiff = Math.abs(Math.atan2(Math.sin(rk.angle - c.angle), Math.cos(rk.angle - c.angle)));
+      refresh =
+        old.bodyId !== body.id ||
+        c.stageIndex !== rk.stageIndex ||
+        c.landed !== rk.landed ||
+        c.crashed !== rk.crashed ||
+        c.warp !== game.warp ||
+        c.warpIndex !== game.warpIndex ||
+        c.thrusting !== thrusting ||
+        Math.abs(c.throttle - rk.throttle) >= 0.1 ||
+        angleDiff >= 0.1;
+      const pts = old.points;
+      if (!refresh && elapsed >= pts[pts.length - 1].t && elapsed > 0) refresh = true;
+      // Ở mức tua cao, thời gian mô phỏng trôi nhanh nên làm mới để giữ đủ tầm nhìn.
+      if (!refresh && elapsed >= P.steps * P.dt * 0.1) refresh = true;
+      if (!refresh && elapsed > 0) {
+        const interval = thrusting ? P.thrustRefreshMs : P.refreshMs;
+        if (now - c.wall >= interval) refresh = true;
+      }
+    }
+
+    if (refresh) {
+      const pred = RS.Rocket.predict(rk, game.bodies, game.simTime);
+      pred.rocket = rk;
+      pred.control = {
+        wall: now, throttle: rk.throttle, angle: rk.angle,
+        stageIndex: rk.stageIndex, landed: rk.landed, crashed: rk.crashed,
+        warp: game.warp, warpIndex: game.warpIndex, thrusting,
+      };
+      game.prediction = pred;
+    }
+  }
+
   function frame(now) {
     let real = (now - last) / 1000;
     last = now;
@@ -224,11 +270,7 @@
     cam.x += (rk.x - cam.x) * k;
     cam.y += (rk.y - cam.y) * k;
 
-    predTimer -= real;
-    if (predTimer <= 0) {
-      game.prediction = RS.Rocket.predict(rk, game.bodies, game.simTime);
-      predTimer = 0.15;
-    }
+    updatePrediction(performance.now());
 
     RS.Render.draw(ctx, game, window.innerWidth, window.innerHeight);
     RS.HUD.update(game);

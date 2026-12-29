@@ -69,8 +69,10 @@
     },
 
     prediction: {
-      steps: 900,
-      dt: 1.5,              // s mỗi bước dự đoán
+      steps: 900,           // số bước dự đoán tối đa
+      dt: 1.5,              // s mỗi bước dự đoán (cố định)
+      refreshMs: 200,       // thời gian thực giữa hai lần tính lại (ms)
+      thrustRefreshMs: 100, // cập nhật nhanh hơn khi đang đốt động cơ
     },
 
     camera: {

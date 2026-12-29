@@ -240,16 +240,26 @@
     },
 
     // Dự đoán quỹ đạo: chỉ chịu trọng lực (bỏ qua lực đẩy và lực cản), thiên thể di chuyển theo quỹ đạo.
+    // Lưu các điểm dưới dạng độ lệch so với thiên thể chi phối tại đúng thời điểm tương lai của từng điểm.
     predict(rk, bodies, t0) {
       const P = C.prediction;
-      const pts = [];
+      const points = [];
       let x = rk.x, y = rk.y, vx = rk.vx, vy = rk.vy;
       const sim = bodies.map((b) => ({ ...b }));
       const dt = P.dt;
       RS.Planets.update(sim, t0);
+      const dom = RS.Planets.dominant(sim, x, y);
+      const bodyIndex = sim.indexOf(dom);
       RS.Physics.gravity(sim, x, y, _g);
       let ax = _g.ax, ay = _g.ay;
-      pts.push({ x, y, hit: false });
+      let distance = 0;
+      function add(t, hit) {
+        const ox = x - dom.x, oy = y - dom.y;
+        const prev = points[points.length - 1];
+        if (prev) distance += Math.hypot(ox - prev.x, oy - prev.y);
+        points.push({ x: ox, y: oy, t, distance, hit });
+      }
+      add(0, false);
       for (let i = 0; i < P.steps; i++) {
         x += vx * dt + 0.5 * ax * dt * dt;
         y += vy * dt + 0.5 * ay * dt * dt;
@@ -262,10 +272,10 @@
         for (const b of sim) {
           if (Math.hypot(x - b.x, y - b.y) < b.radius) { hit = true; break; }
         }
-        pts.push({ x, y, hit });
+        add((i + 1) * dt, hit);
         if (hit) break;
       }
-      return pts;
+      return { t0, bodyIndex, bodyId: dom.id, points };
     },
   };
 
