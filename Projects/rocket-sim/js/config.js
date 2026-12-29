@@ -75,6 +75,39 @@
       thrustRefreshMs: 100, // cập nhật nhanh hơn khi đang đốt động cơ
     },
 
+    explosion: {
+      minCount: 30,             // số hạt khi va chạm ở ngưỡng nổ
+      maxCount: 400,            // số hạt tối đa của một vụ nổ
+      maxParticles: 600,        // giới hạn tổng số hạt cùng lúc
+      fullCountSpeed: 300,      // m/s: từ tốc độ va chạm này trở lên tạo maxCount hạt
+      speedFactor: 0.85,        // tốc độ hạt / tốc độ va chạm
+      minBaseSpeed: 15,         // m/s tối thiểu cho vụ nổ ở tốc độ thấp (ví dụ nghiêng quá mức)
+      maxBaseSpeed: 1200,       // m/s: giới hạn tốc độ cơ sở của hạt
+      spread: [0.55, 1.45],     // độ ngẫu nhiên của tốc độ hạt
+      kindSpeed: { fire: 0.65, spark: 1.15, smoke: 0.3, debris: 0.85 },
+      surfaceSkimFraction: 0.18, // tỉ lệ hạt bắn vào mặt đất rồi nảy / trượt theo bề mặt
+      lifetime: {               // giây: [nhỏ nhất, lớn nhất]
+        fire: [0.55, 1.25],
+        spark: [0.8, 1.8],
+        smoke: [2.2, 3.6],
+        debris: [2.8, 4.5],
+        dust: [0.6, 1.2],
+      },
+      gravity: true,            // hạt chịu trọng lực của thiên thể
+      drag: true,               // hạt chịu lực cản trong khí quyển
+      dragRates: { fire: 1.1, spark: 0.45, smoke: 1.3, debris: 0.18, dust: 2.0 },
+      bounce: 0.38,             // hệ số nảy trên mặt đất
+      groundFriction: 12,       // m/s²: giảm tốc khi trượt trên mặt đất
+      maxSubsteps: 60,
+      flashDuration: 0.22,
+      flashRadius: 22,          // m
+      shockwaveDuration: 0.65,
+      shake: { enabled: true, min: 2, max: 10, duration: 0.5 }, // biên độ (px), thời gian (s)
+      hardLandingCount: 12,
+      hardLandingSpeedFactor: 0.45,
+      overlayDelay: 1.2,        // giây trước khi hiện màn hình thông báo nổ
+    },
+
     camera: {
       startZoom: 1.6,       // px mỗi mét lúc ở bệ phóng
       minZoom: 0.00008,

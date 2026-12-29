@@ -51,6 +51,8 @@ Lưu ý về tua thời gian:
 
 Đường nét đứt màu xanh là **quỹ đạo dự đoán** (chỉ tính trọng lực, bỏ qua lực đẩy và lực cản). Đường này được lưu lại và làm mới khoảng mỗi 200 ms, hoặc ngay khi thay đổi điều khiển; luôn bắt đầu từ vị trí hiện tại của tàu và được vẽ tương đối so với thiên thể chi phối để không bị rung khi Mặt Trăng hoặc Sao Hỏa di chuyển. Dấu X đỏ là chỗ sẽ va chạm.
 
+Khi tên lửa va chạm mạnh với bề mặt sẽ có **hiệu ứng nổ**: lửa, tia lửa, khói và mảnh vỡ bắn ra. Tốc độ va chạm càng cao thì càng nhiều hạt và hạt bay càng nhanh. Hạt chịu trọng lực, lực cản khí quyển (Mặt Trăng không có lực cản), nảy và dừng lại trên mặt đất. Hạ cánh mạnh nhưng chưa nổ chỉ tạo một ít bụi và tia lửa. Bấm **P** để tạm dừng hiệu ứng, **R** để chơi lại và xóa các hạt. Có thể chỉnh trong mục `explosion` của `js/config.js`.
+
 ## 4. Nhiệm vụ (tự chuyển tiếp)
 
 1. Bay lên qua độ cao 10 km.
@@ -77,6 +79,7 @@ Tất cả thông số nằm trong `js/config.js`:
 | `hazards` | Ngưỡng lực G, nhiệt và tốc độ mất cấu trúc |
 | `warpLevels` | Các mức tua thời gian |
 | `prediction` | Số bước tối đa, độ dài bước và chu kỳ làm mới đường dự đoán quỹ đạo |
+| `explosion` | Số lượng, tốc độ, thời gian sống của hạt vụ nổ, trọng lực, lực cản, rung camera |
 | `camera` | Zoom ban đầu, zoom nhỏ nhất / lớn nhất |
 | `dt` | Bước vật lý cố định |
 
@@ -94,6 +97,7 @@ rocket-sim/
     ├── rocket.js    tên lửa, lực đẩy, tách tầng, va chạm, dự đoán quỹ đạo
     ├── missions.js  nhiệm vụ
     ├── input.js     bàn phím, chuột
+    ├── particles.js hạt vụ nổ và bụi khi hạ cánh mạnh
     ├── render.js    vẽ canvas, minimap, mũi tên chỉ thiên thể
     ├── hud.js       HUD
     └── main.js      vòng lặp chính, camera, tua thời gian

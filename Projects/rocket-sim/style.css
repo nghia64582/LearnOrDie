@@ -46,3 +46,7 @@ button.small { font-size: 12px; padding: 4px 10px; }
 .overlay h1 { margin-top: 0; }
 .overlay ul { text-align: left; line-height: 1.7; }
 .hint { color: #aab3c5; font-size: 12px; }
+
+/* Nền mờ nhẹ để vẫn thấy vụ nổ; đặt bảng thông báo ở phía trên. */
+#crash.overlay { background: rgba(0,0,0,0.18); align-items: flex-start; padding-top: 12vh; pointer-events: none; }
+#crash .box { background: rgba(12,18,38,0.88); pointer-events: auto; }

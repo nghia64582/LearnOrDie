@@ -102,7 +102,7 @@
       if (st && fc / fcm < 0.15) w.push(fc <= 0 ? 'Hết nhiên liệu tầng hiện tại – bấm Space để tách tầng' : 'Sắp hết nhiên liệu');
       if (rk.heat > C.hazards.heatFluxLimit * 0.6) w.push('Nhiệt độ cao!');
       if (rk.gForce > C.hazards.maxG * 0.85) w.push('Lực G cao!');
-      if (!rk.landed) {
+      if (!rk.landed && !rk.crashed) {
         const hSurf = alt;
         const near = hSurf < (dom.atmosphere ? dom.atmosphere.height : 0) + 5000;
         if (near && vr < 0 && el.speed > C.landing.safeSpeed) w.push('Tốc độ quá cao để hạ cánh');

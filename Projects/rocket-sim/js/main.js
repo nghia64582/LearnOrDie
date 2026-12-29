@@ -35,6 +35,16 @@
   window.addEventListener('resize', resize);
   resize();
 
+  let particleDt = 0;
+  let crashAnchor = null;
+  let pausedFrom = 'playing';
+
+  function flushParticles() {
+    const dt = particleDt;
+    particleDt = 0;
+    if (dt > 0) RS.Particles.update(game, dt);
+  }
+
   function reset() {
     game.bodies = RS.Planets.create();
     RS.Planets.update(game.bodies, 0);
@@ -49,6 +59,13 @@
     game.cam.y = game.rocket.y;
     game.cam.zoom = game.cam.targetZoom = C.camera.startZoom;
     game.prediction = null;
+    particleDt = 0;
+    crashAnchor = null;
+    pausedFrom = 'playing';
+    game.crashDelay = 0;
+    game.crashWarpControl = false;
+    game.warpLimited = false;
+    RS.Particles.clear();
     hide('crash');
     hide('landed');
   }
@@ -73,8 +90,16 @@
   }
 
   function togglePause() {
-    if (game.state === 'playing') { game.state = 'paused'; show('pause'); }
-    else if (game.state === 'paused') { game.state = 'playing'; hide('pause'); }
+    if (game.state === 'playing' || game.state === 'crashed') {
+      pausedFrom = game.state;
+      game.state = 'paused';
+      hide('crash');
+      show('pause');
+    } else if (game.state === 'paused') {
+      game.state = pausedFrom;
+      hide('pause');
+      if (game.state === 'crashed' && game.crashDelay <= 0) show('crash');
+    }
   }
 
   game.zoomBy = function (f) {
@@ -102,9 +127,19 @@
     for (const ev of rk.events) {
       if (ev.type === 'crash') {
         game.state = 'crashed';
+        flushParticles();
+        RS.Particles.explode(game, ev);
+        const b = RS.Planets.byId(game.bodies, RS.Particles.lastBurst.body);
+        crashAnchor = { body: b, x: rk.x - b.x, y: rk.y - b.y };
         document.getElementById('crash-reason').textContent = ev.text;
-        show('crash');
+        game.crashDelay = C.explosion.overlayDelay;
+        if (game.crashDelay <= 0) show('crash');
+        else hide('crash');
       } else if (ev.type === 'land') {
+        if (!ev.safe) {
+          flushParticles();
+          RS.Particles.hardLanding(game, ev);
+        }
         const done = RS.Missions.onLand(game.missions, ev);
         if (done) toast('✔ Hoàn thành: ' + done.text, 'ok');
         else toast(ev.text, ev.safe ? 'ok' : 'warn');
@@ -158,6 +193,16 @@
         else game.cam.targetZoom = C.camera.startZoom * 0.3;
       } else if (a === 'zoomIn') game.zoomBy(C.camera.zoomStep * 1.3);
       else if (a === 'zoomOut') game.zoomBy(1 / (C.camera.zoomStep * 1.3));
+      else if (game.state === 'crashed' && (a === 'warpUp' || a === 'warpDown')) {
+        // Sau khi nổ, cho phép tua hiệu ứng (bắt đầu từ mức tua thực tế).
+        if (!game.crashWarpControl) {
+          game.warpIndex = Math.max(0, C.warpLevels.indexOf(game.warp));
+          game.crashWarpControl = true;
+        }
+        game.warpIndex = a === 'warpUp'
+          ? Math.min(C.warpLevels.length - 1, game.warpIndex + 1)
+          : Math.max(0, game.warpIndex - 1);
+      }
       else if (game.state !== 'playing') continue;
       else if (a === 'stage') { if (RS.Rocket.stage(rk)) handleEvents(); }
       else if (a === 'full') rk.throttle = 1;
@@ -175,6 +220,7 @@
     for (const b of game.bodies) snapshot.push({ ...b });
     game.simTime += dt;
     RS.Planets.update(game.bodies, game.simTime);
+    particleDt += dt;
     RS.Rocket.step(rk, game.bodies, dt, snapshot);
     if (rk.events.length) handleEvents();
     const done = RS.Missions.update(game.missions, rk, game.bodies);
@@ -237,6 +283,7 @@
 
     handleActions();
     const rk = game.rocket;
+    const wasPlaying = game.state === 'playing';
 
     if (game.state === 'playing') {
       RS.Input.applyContinuous(rk, real);
@@ -259,6 +306,38 @@
           if (game.state !== 'playing') break;
         }
         if (steps >= C.maxStepsPerFrame) game.acc = 0;
+      }
+    }
+
+    // Vụ nổ tiếp tục diễn ra sau khi tên lửa bị phá hủy; thiên thể vẫn di chuyển.
+    if (!wasPlaying && game.state === 'crashed') {
+      if (game.crashWarpControl) {
+        game.warp = C.warpLevels[game.warpIndex];
+        game.warpLimited = false;
+      } else {
+        updateWarp();
+      }
+      const dt = real * game.warp;
+      game.simTime += dt;
+      const anchor = crashAnchor;
+      const bx = anchor ? anchor.body.x : 0, by = anchor ? anchor.body.y : 0;
+      RS.Planets.update(game.bodies, game.simTime);
+      if (anchor) {
+        const b = anchor.body;
+        rk.x = b.x + anchor.x;
+        rk.y = b.y + anchor.y;
+        game.cam.x += b.x - bx;
+        game.cam.y += b.y - by;
+      }
+      particleDt += dt;
+    }
+    flushParticles();
+
+    if (game.state === 'crashed' && game.crashDelay > 0) {
+      game.crashDelay -= real;
+      if (game.crashDelay <= 0) {
+        game.crashDelay = 0;
+        show('crash');
       }
     }
 

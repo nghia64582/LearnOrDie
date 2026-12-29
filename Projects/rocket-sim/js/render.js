@@ -78,6 +78,7 @@
   }
 
   function drawRocket(ctx, rk, cam, w, h) {
+    if (rk.crashed) return;
     const sx = w / 2 + (rk.x - cam.x) * cam.zoom;
     const sy = h / 2 - (rk.y - cam.y) * cam.zoom;
     const stagesLeft = rk.stages.length - rk.stageIndex;
@@ -107,12 +108,6 @@
       ctx.beginPath();
       ctx.moveTo(-L / 2, -W * 0.4); ctx.lineTo(-L / 2 - fl, 0); ctx.lineTo(-L / 2, W * 0.4);
       ctx.closePath(); ctx.fill();
-    }
-    if (rk.crashed) {
-      ctx.fillStyle = 'rgba(255,120,30,0.8)';
-      ctx.beginPath(); ctx.arc(0, 0, L * 0.8, 0, Math.PI * 2); ctx.fill();
-      ctx.restore();
-      return;
     }
     // thân
     ctx.fillStyle = '#e8e8ee';
@@ -306,15 +301,27 @@
     ctx.fillRect(sx - pw / 2, sy - 2 * cam.zoom, pw, 2 * cam.zoom);
   }
 
+  const shakeOffset = { x: 0, y: 0 };
+
   RS.Render = {
     draw(ctx, game, w, h) {
-      const cam = game.cam;
+      let cam = game.cam;
+      const sh = RS.Particles.shake(shakeOffset);
+      if (cam.zoom > 0 && (sh.x || sh.y)) {
+        cam = {
+          x: cam.x - sh.x / cam.zoom,
+          y: cam.y + sh.y / cam.zoom,
+          zoom: cam.zoom,
+          targetZoom: cam.targetZoom,
+        };
+      }
       drawStars(ctx, w, h, cam);
       drawOrbits(ctx, game.bodies, cam, w, h);
       for (const b of game.bodies) drawBody(ctx, b, cam, w, h);
       drawPad(ctx, game.bodies, cam, w, h);
-      if (game.state !== 'menu') drawPrediction(ctx, game.prediction, game, cam, w, h);
+      if (game.state !== 'menu' && !game.rocket.crashed) drawPrediction(ctx, game.prediction, game, cam, w, h);
       drawRocket(ctx, game.rocket, cam, w, h);
+      RS.Particles.draw(ctx, game, cam, w, h);
       drawOffscreenArrows(ctx, game.bodies, cam, w, h);
       drawMinimap(ctx, game, w, h);
     },

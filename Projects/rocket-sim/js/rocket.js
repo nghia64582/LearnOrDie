@@ -215,7 +215,7 @@
         // đặt lên bề mặt để vẽ vụ nổ đúng chỗ
         rk.x = b.x + Math.cos(a) * (b.radius + RS.Rocket.extent(rk, b));
         rk.y = b.y + Math.sin(a) * (b.radius + RS.Rocket.extent(rk, b));
-        RS.Rocket.explode(rk, 'Va chạm với ' + b.name + ' ở ' + speed.toFixed(1) + ' m/s');
+        RS.Rocket.explode(rk, 'Va chạm với ' + b.name + ' ở ' + speed.toFixed(1) + ' m/s', { body: b.id, speed });
         return;
       }
       rk.landed = true;
@@ -232,11 +232,11 @@
       });
     },
 
-    explode(rk, reason) {
+    explode(rk, reason, impact) {
       rk.crashed = true;
       rk.structure = 0;
       rk.throttle = 0;
-      rk.events.push({ type: 'crash', text: reason });
+      rk.events.push({ type: 'crash', text: reason, impact: impact || null });
     },
 
     // Dự đoán quỹ đạo: chỉ chịu trọng lực (bỏ qua lực đẩy và lực cản), thiên thể di chuyển theo quỹ đạo.
