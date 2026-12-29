@@ -42,7 +42,7 @@
       mars: { seed: 4242, samples: 8192, craters: 45, polarStart: 0.93 },
       maxSlopeDeg: 22,        // dốc hơn mức này khi hạ cánh = đổ / nổ
       padBlend: 250,          // m: đoạn chuyển tiếp quanh vùng làm phẳng
-      detailZoom: 0.06,       // px/m: từ mức zoom này trở lên vẽ địa hình đa giác + cây cối
+      detailZoom: 0.06,       // px/m: từ mức zoom này trở lên vẽ lớp bề mặt đúng độ dày
     },
 
     rocket: {

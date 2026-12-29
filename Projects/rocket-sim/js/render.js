@@ -70,6 +70,8 @@
   }
 
   // ---------- màu bề mặt ----------
+  // Lớp nước sâu trước đây: rgba(10,40,90,0.35) trên màu biển.
+  const DEEP_WATER = mix([43, 111, 184], [10, 40, 90], 0.35);
   const SURF = {
     0: '#2b6fb8', 1: '#5aa646', 2: '#2f7a36', 3: '#d9b56a', 4: '#e8f1f7', 5: '#7d756c',
     6: '#b5562f', 7: '#5d5d63', 8: '#c8703f',
@@ -95,40 +97,7 @@
     return h > 300 ? '#a0a0a4' : '#8a8a8e';
   }
 
-  // ---------- mức nhìn xa: hình tròn + mảng màu ----------
-  function drawFar(ctx, b, sx, sy, r) {
-    const t = b.terrain;
-    ctx.fillStyle = b.id === 'earth' ? '#2b6fb8' : b.color;
-    ctx.beginPath(); ctx.arc(sx, sy, Math.max(r, 1.5), 0, Math.PI * 2); ctx.fill();
-    if (r < 6) return;
-    ctx.save();
-    ctx.beginPath(); ctx.arc(sx, sy, r, 0, Math.PI * 2); ctx.clip();
-    // các cung quần xã dọc chu vi, vẽ thành vành
-    const N = t.N;
-    const step = Math.max(1, Math.floor(N / Math.max(24, Math.min(720, r * 2))));
-    for (let i = 0; i < N; i += step) {
-      const a0 = (i / N) * TAU, a1 = ((i + step) / N) * TAU;
-      const bio = t.bio[i];
-      if (b.id === 'earth' && bio === 0) continue;
-      ctx.fillStyle = surfaceColor(b, i);
-      ctx.beginPath();
-      ctx.arc(sx, sy, r + 1, -a1, -a0);
-      ctx.arc(sx, sy, r * (b.id === 'earth' ? 0.0 : 0.0), -a0, -a1, true);
-      ctx.closePath();
-      ctx.fill();
-    }
-    if (b.id !== 'earth') {
-      // bóng tối nhẹ phía trong
-      const g = ctx.createRadialGradient(sx - r * 0.3, sy - r * 0.3, r * 0.2, sx, sy, r);
-      g.addColorStop(0, 'rgba(255,255,255,0.08)');
-      g.addColorStop(1, 'rgba(0,0,0,0.35)');
-      ctx.fillStyle = g;
-      ctx.fillRect(sx - r, sy - r, r * 2, r * 2);
-    }
-    ctx.restore();
-  }
-
-  // ---------- mức nhìn gần: đa giác địa hình ----------
+  // ---------- thiên thể: cùng một cách vẽ ở mọi mức zoom ----------
   // Trả về danh sách điểm bề mặt (góc) trong vùng nhìn thấy.
   function visibleRange(b, cam, w, h) {
     const dx = cam.x - b.x, dy = cam.y - b.y;
@@ -144,13 +113,22 @@
   }
   const PI_SAFE = Math.PI * 0.98;
 
+  function smoothstep(a, b, x) {
+    const t = clamp((x - a) / (b - a), 0, 1);
+    return t * t * (3 - 2 * t);
+  }
+
   function drawNear(ctx, b, cam, w, h, time) {
     const t = b.terrain;
     const N = t.N;
+    const z = cam.zoom;
     const range = visibleRange(b, cam, w, h);
-    const px = (x) => w / 2 + (x - cam.x) * cam.zoom;
-    const py = (y) => h / 2 - (y - cam.y) * cam.zoom;
+    const px = (x) => w / 2 + (x - cam.x) * z;
+    const py = (y) => h / 2 - (y - cam.y) * z;
     const sx = px(b.x), sy = py(b.y);
+    const R = b.radius;
+
+    const baseDepth = b.id === 'earth' ? 900 : 600;
 
     let i0, i1;
     if (range.full) { i0 = 0; i1 = N; }
@@ -159,67 +137,128 @@
       const span = range.a1 - range.a0;
       i1 = i0 + Math.ceil((span / TAU) * N) + 1;
     }
-    // bước lấy mẫu: khoảng 2 px giữa hai điểm
-    const arcPerSample = (TAU * b.radius) / N;
-    const stride = Math.max(1, Math.floor(2.5 / Math.max(1e-9, arcPerSample * cam.zoom)));
+    // Số đoạn theo chu vi trên màn hình, khoảng 2–3 px mỗi đoạn.
+    const arcPerSample = (TAU * (R + Math.max(0, t.maxH))) / N;
+    const dpr = clamp(window.devicePixelRatio || 1, 1, 2);
+    const stride = clamp(Math.floor((2.5 / dpr) / Math.max(1e-9, arcPerSample * z)), 1, Math.max(1, Math.floor(N / 64)));
 
-    const angs = [], hs = [], gh = [];
-    for (let i = i0; i <= i1; i += stride) {
+    // Khi độ gồ ghề nhỏ hơn một pixel, chuyển dần về hình tròn.
+    const reliefPx = Math.max(Math.abs(t.maxH), Math.abs(t.minH)) * z;
+    const relief = smoothstep(0.15, 0.75, reliefPx);
+    const circular = relief === 0;
+
+    const angs = [], hs = [], gh = [], idxRef = [];
+    const cs = [], sn = [], ox = [], oy = [];
+    function addSample(i) {
       const idx = ((i % N) + N) % N;
       const a = (i / N) * TAU;
-      angs.push(a);
-      hs.push(RS.Terrain.surfaceHeight(b, a));
-      gh.push(RS.Terrain.groundHeight(b, a));
-      idxRef.push(idx);
+      const c = Math.cos(a), s0 = Math.sin(a);
+      const g = RS.Terrain.groundHeight(b, a);
+      const sh = (g < 0 && b.id === 'earth' ? 0 : g) * relief;
+      angs.push(a); hs.push(sh); gh.push(g); idxRef.push(idx);
+      cs.push(c); sn.push(s0);
+      ox.push(sx + c * (R + sh) * z);
+      oy.push(sy - s0 * (R + sh) * z);
     }
-    const inner = Math.max(0, b.radius + Math.min(0, t.minH) - b.radius * 0.35);
+    // Lưới lấy mẫu cố định theo thiên thể để đường bao không rung khi camera di chuyển.
+    addSample(i0);
+    for (let i = (Math.floor(i0 / stride) + 1) * stride; i < i1; i += stride) addSample(i);
+    if (i1 > i0) addSample(i1);
 
-    // Thân hành tinh: tô đặc phần bên trong trước (ổn định ở mọi mức zoom / cung nhìn),
-    // sau đó mới vẽ đường bao địa hình.
-    ctx.fillStyle = DEEP[b.id] || b.landColor;
-    ctx.beginPath();
-    ctx.arc(sx, sy, Math.max(1, (inner + 20) * cam.zoom), 0, TAU);
-    ctx.fill();
-    ctx.beginPath();
-    for (let k = 0; k < angs.length; k++) {
-      const r = b.radius + hs[k];
-      const X = px(b.x + Math.cos(angs[k]) * r), Y = py(b.y + Math.sin(angs[k]) * r);
-      if (k === 0) ctx.moveTo(X, Y); else ctx.lineTo(X, Y);
-    }
-    if (range.full) ctx.closePath();
-    else {
-      const aEnd = angs[angs.length - 1], aStart = angs[0];
-      ctx.arc(sx, sy, inner * cam.zoom, -aEnd, -aStart, true);
-      ctx.closePath();
-    }
-    ctx.fillStyle = DEEP[b.id] || b.landColor;
-    ctx.fill();
-
-    // Lớp mặt: tô từng đoạn theo quần xã, dày theo độ cao (vẽ dải từ bề mặt vào trong ~1.2 km)
-    const depth = b.id === 'earth' ? 900 : 600;
-    for (let k = 0; k < angs.length - 1; k++) {
-      const a = angs[k], a2 = angs[k + 1];
-      const r1 = b.radius + hs[k], r2 = b.radius + hs[k + 1];
-      const sea = b.id === 'earth' && gh[k] < 0 && hs[k] <= 0.01;
-      ctx.fillStyle = sea ? '#2b6fb8' : surfaceColor(b, idxRef[k]);
-      ctx.beginPath();
-      ctx.moveTo(px(b.x + Math.cos(a) * r1), py(b.y + Math.sin(a) * r1));
-      ctx.lineTo(px(b.x + Math.cos(a2) * r2), py(b.y + Math.sin(a2) * r2));
-      ctx.lineTo(px(b.x + Math.cos(a2) * (r2 - depth)), py(b.y + Math.sin(a2) * (r2 - depth)));
-      ctx.lineTo(px(b.x + Math.cos(a) * (r1 - depth)), py(b.y + Math.sin(a) * (r1 - depth)));
-      ctx.closePath();
-      ctx.fill();
-      // Viền cùng màu để không lộ khe hở khử răng cưa giữa các đoạn.
-      ctx.strokeStyle = ctx.fillStyle;
-      ctx.lineWidth = 1;
-      ctx.stroke();
-      if (sea && gh[k] < -300) {
-        // nước sâu đậm hơn
-        ctx.fillStyle = 'rgba(10,40,90,0.35)';
-        ctx.fill();
+    const inner = Math.max(0, R + Math.min(0, t.minH) - R * 0.35);
+    const bodyPath = new Path2D();
+    if (circular) {
+      bodyPath.arc(sx, sy, Math.max(0.1, R * z), 0, TAU);
+    } else {
+      bodyPath.moveTo(ox[0], oy[0]);
+      for (let k = 1; k < angs.length; k++) bodyPath.lineTo(ox[k], oy[k]);
+      if (!range.full) {
+        const aEnd = angs[angs.length - 1], aStart = angs[0];
+        bodyPath.arc(sx, sy, inner * z, -aEnd, -aStart, true);
       }
+      bodyPath.closePath();
     }
-    idxRef.length = 0;
+
+    ctx.fillStyle = DEEP[b.id] || b.landColor;
+    if (!circular && !range.full) {
+      ctx.beginPath();
+      ctx.arc(sx, sy, Math.max(0.1, (inner + 20) * z), 0, TAU);
+      ctx.fill();
+    }
+    ctx.fill(bodyPath);
+
+    // Khi nhìn cả hành tinh, vành bề mặt dày hơn một chút để vẫn phân biệt được
+    // các quần xã. Độ dày thay đổi liên tục theo zoom và trở về đúng độ dày khi tới gần.
+    const detailZoom = C.terrain.detailZoom || 0.06;
+    const distant = 1 - smoothstep(detailZoom / 4, detailZoom, z);
+    const rimFraction = b.id === 'earth' ? 0.075 : 0.085;
+    const depth = baseDepth + (R * rimFraction - baseDepth) * distant;
+
+    const ix = new Array(angs.length), iy = new Array(angs.length);
+    for (let k = 0; k < angs.length; k++) {
+      const r = Math.max(0, R + hs[k] - depth) * z;
+      ix[k] = sx + cs[k] * r;
+      iy[k] = sy - sn[k] * r;
+    }
+
+    const colors = new Array(angs.length);
+    for (let k = 0; k < angs.length - 1; k++) {
+      const sea = b.id === 'earth' && gh[k] < 0;
+      colors[k] = sea ? (gh[k] < -300 ? DEEP_WATER : '#2b6fb8') : surfaceColor(b, idxRef[k]);
+    }
+
+    // Gộp các đoạn liền nhau cùng màu thành một vành. Cắt theo đường bao hành tinh
+    // để viền ngoài luôn khớp với mặt đất.
+    ctx.save();
+    ctx.clip(bodyPath);
+    let k = 0;
+    while (k < angs.length - 1) {
+      const color = colors[k];
+      let e = k + 1;
+      while (e < angs.length - 1 && colors[e] === color) e++;
+
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      for (let j = k; j <= e; j++) {
+        if (ox[j] < minX) minX = ox[j];
+        if (ix[j] < minX) minX = ix[j];
+        if (ox[j] > maxX) maxX = ox[j];
+        if (ix[j] > maxX) maxX = ix[j];
+        if (oy[j] < minY) minY = oy[j];
+        if (iy[j] < minY) minY = iy[j];
+        if (oy[j] > maxY) maxY = oy[j];
+        if (iy[j] > maxY) maxY = iy[j];
+      }
+      if (maxX >= -3 && minX <= w + 3 && maxY >= -3 && minY <= h + 3) {
+        ctx.fillStyle = color;
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1;
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        if (circular && k === 0 && e === angs.length - 1) {
+          ctx.arc(sx, sy, R * z + 1, 0, TAU);
+          ctx.moveTo(sx + Math.max(0, (R - depth) * z), sy);
+          ctx.arc(sx, sy, Math.max(0, (R - depth) * z), 0, TAU, true);
+          ctx.closePath();
+          ctx.fill('evenodd');
+        } else if (circular) {
+          const a0 = angs[k], a1 = angs[e];
+          const overlap = 0.35 / Math.max(1, R * z);
+          ctx.arc(sx, sy, R * z + 1, -a1 - overlap, -a0 + overlap);
+          ctx.arc(sx, sy, Math.max(0, (R - depth) * z), -a0 + overlap, -a1 - overlap, true);
+          ctx.closePath();
+          ctx.fill();
+        } else {
+          ctx.moveTo(ox[k], oy[k]);
+          for (let j = k + 1; j <= e; j++) ctx.lineTo(ox[j], oy[j]);
+          for (let j = e; j >= k; j--) ctx.lineTo(ix[j], iy[j]);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        }
+      }
+      k = e;
+    }
+    ctx.restore();
 
     // Sóng biển lấp lánh
     if (b.id === 'earth' && cam.zoom > 0.15) {
@@ -243,7 +282,6 @@
     drawDecorations(ctx, b, cam, w, h, angs, time);
     drawPadsAndSites(ctx, b, cam, w, h);
   }
-  const idxRef = [];
 
   // ---------- trang trí: cây, đá, xương rồng, nhà ----------
   function onScreen(X, Y, w, h, m) { return X > -m && X < w + m && Y > -m && Y < h + m; }
@@ -468,18 +506,25 @@
       ctx.fillStyle = g;
       ctx.beginPath(); ctx.arc(sx, sy, Math.max(ra, r + 2), 0, Math.PI * 2); ctx.fill();
     }
-    const detail = z >= (C.terrain.detailZoom || 0.06) && r > 30;
-    if (detail) drawNear(ctx, b, cam, w, h, time);
-    else {
-      drawFar(ctx, b, sx, sy, r);
-      drawPadsAndSites(ctx, b, cam, w, h);
+    // Cùng một hình vẽ ở mọi mức zoom. Điểm rất nhỏ trên bản đồ được giữ tối thiểu 1.5 px.
+    if (r < 1.5) {
+      const f = 1.5 / Math.max(r, 0.0001);
+      const mini = { x: b.x + (cam.x - b.x) / f, y: b.y + (cam.y - b.y) / f, zoom: z * f };
+      drawNear(ctx, b, mini, w, h, time);
+    } else {
+      drawNear(ctx, b, cam, w, h, time);
     }
     if (b.atmosphere) drawClouds(ctx, b, cam, w, h, time);
-    if (r > 20 && !detail) {
+    const detailZoom = C.terrain.detailZoom || 0.06;
+    const labelAlpha = smoothstep(20, 28, r) * (1 - smoothstep(detailZoom * 0.8, detailZoom, z));
+    if (labelAlpha > 0) {
+      ctx.save();
+      ctx.globalAlpha = labelAlpha;
       ctx.fillStyle = 'rgba(255,255,255,0.8)';
       ctx.font = '12px sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText(b.name, sx, sy - r - 8);
+      ctx.fillText(b.name, sx, sy - (b.radius + Math.max(0, b.terrain ? b.terrain.maxH : 0)) * z - 8);
+      ctx.restore();
     }
   }
 
