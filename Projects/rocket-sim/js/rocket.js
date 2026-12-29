@@ -4,12 +4,22 @@
   const RS = window.RS;
   const C = RS.CONFIG;
   const RC = C.rocket;
+  // Thông số của loại phương tiện hiện tại (tên lửa 2 tầng, tàu đổ bộ, tên lửa tấn công).
+  let VC = C.rocket;
 
   RS.Rocket = {
-    create(bodies) {
+    vehicleDef(id) {
+      if (!id || id === 'rocket') return C.rocket;
+      return (C.vehicles && C.vehicles[id]) || C.rocket;
+    },
+
+    create(bodies, vehicleId) {
+      VC = RS.Rocket.vehicleDef(vehicleId);
       const earth = RS.Planets.byId(bodies, 'earth');
       const rk = {
-        stages: RC.stages.map((s) => ({ ...s, fuel: s.fuelMass })),
+        vehicle: vehicleId || 'rocket',
+        def: VC,
+        stages: VC.stages.map((s) => ({ ...s, fuel: s.fuelMass })),
         stageIndex: 0,
         throttle: 0,
         angle: Math.PI / 2, // hướng mũi, 0 = sang phải, PI/2 = lên trên
@@ -26,15 +36,16 @@
         events: [],
       };
       // đặt tạm lên trên bề mặt để extent() tính đúng phương bán kính
-      rk.x = earth.x; rk.y = earth.y + earth.radius + RC.length / 2;
+      rk.x = earth.x; rk.y = earth.y + earth.radius + VC.length / 2;
       RS.Rocket.placeOnSurface(rk);
       return rk;
     },
 
     activeStages(rk) { return rk.stages.slice(rk.stageIndex); },
+    syncDef(rk) { if (rk && rk.def) VC = rk.def; },
 
     mass(rk) {
-      let m = RC.payloadMass;
+      let m = VC.payloadMass;
       for (const s of RS.Rocket.activeStages(rk)) m += s.dryMass + s.fuel;
       return m;
     },
@@ -52,22 +63,28 @@
       const c = Math.abs(Math.cos(rk.angle) * ux + Math.sin(rk.angle) * uy);
       const s = Math.sqrt(Math.max(0, 1 - c * c));
       const stagesLeft = rk.stages.length - rk.stageIndex;
-      const len = RC.length * (stagesLeft >= 2 ? 1 : 0.6);
-      return (len / 2) * c + (RC.width / 2) * s;
+      const len = VC.length * (stagesLeft >= 2 ? 1 : 0.6);
+      let half = (len / 2) * c + (VC.width / 2) * s;
+      // Chân đáp của tàu đổ bộ chạm đất trước thân.
+      if (VC.type === 'lander') half = Math.max(half, (len / 2) * c + 1.2 * c);
+      return half;
     },
 
     tiltDeg(rk, body) {
       const dx = rk.x - body.x, dy = rk.y - body.y;
       const r = Math.hypot(dx, dy) || 1;
-      const c = (Math.cos(rk.angle) * dx + Math.sin(rk.angle) * dy) / r;
+      // So với pháp tuyến bề mặt (địa hình dốc thì phương "thẳng đứng" nghiêng theo).
+      const n = body.terrain ? RS.Terrain.normal(body, Math.atan2(dy, dx), _n) : { x: dx / r, y: dy / r };
+      const c = Math.cos(rk.angle) * n.x + Math.sin(rk.angle) * n.y;
       return (Math.acos(Math.max(-1, Math.min(1, c))) * 180) / Math.PI;
     },
 
     placeOnSurface(rk) {
       const b = rk.landedBody;
       const a = rk.landedAngle;
-      rk.x = b.x + Math.cos(a) * (b.radius + RS.Rocket.extent(rk, b));
-      rk.y = b.y + Math.sin(a) * (b.radius + RS.Rocket.extent(rk, b));
+      const sr = RS.Terrain.surfaceRadius(b, a);
+      rk.x = b.x + Math.cos(a) * (sr + RS.Rocket.extent(rk, b));
+      rk.y = b.y + Math.sin(a) * (sr + RS.Rocket.extent(rk, b));
       rk.vx = b.vx; rk.vy = b.vy;
     },
 
@@ -104,7 +121,7 @@
         const rvx = vx - b.vx, rvy = vy - b.vy;
         const v = Math.hypot(rvx, rvy);
         if (v < 1e-6) continue;
-        const a = (0.5 * rho * v * v * RC.dragCd * RC.dragArea) / RS.Rocket.mass(rk);
+        const a = (0.5 * rho * v * v * VC.dragCd * VC.dragArea) / RS.Rocket.mass(rk);
         nx -= (a * rvx) / v;
         ny -= (a * rvy) / v;
       }
@@ -166,19 +183,22 @@
         flux = Math.max(flux, (rho * v * v * v) / C.hazards.heatNorm);
       }
       rk.heat += (flux - rk.heat) * Math.min(1, dt * 2);
-      if (flux > C.hazards.heatFluxLimit) {
+      if (flux > C.hazards.heatFluxLimit && VC.type !== 'missile') {
         rk.structure -= C.hazards.heatDamageRate * (flux - C.hazards.heatFluxLimit) * dt;
       }
-      if (rk.gForce > C.hazards.maxG) {
+      if (rk.gForce > (VC.maxG || C.hazards.maxG)) {
         rk.structure -= C.hazards.gDamageRate * (rk.gForce - C.hazards.maxG) * dt;
       }
       if (rk.structure <= 0) { R.explode(rk, 'Cấu trúc bị phá hủy'); return; }
 
       // Va chạm bề mặt
       for (const b of bodies) {
-        const d = Math.hypot(rk.x - b.x, rk.y - b.y);
+        const dx = rk.x - b.x, dy = rk.y - b.y;
+        const d = Math.hypot(dx, dy);
+        if (d > b.radius + b.terrain.maxH + 200) continue;
         const ext = R.extent(rk, b);
-        if (d < b.radius + ext) {
+        const a = Math.atan2(dy, dx);
+        if (d < RS.Terrain.surfaceRadius(b, a) + ext) {
           R.contact(rk, b);
           return;
         }
@@ -188,7 +208,7 @@
     consumeFuel(rk, dt) {
       const st = rk.stages[rk.stageIndex];
       if (!st || rk.throttle <= 0 || st.fuel <= 0) return;
-      const burn = (st.thrust * rk.throttle) / (st.isp * RC.g0);
+      const burn = (st.thrust * rk.throttle) / (st.isp * VC.g0);
       st.fuel = Math.max(0, st.fuel - burn * dt);
       if (st.fuel === 0) rk.events.push({ type: 'fuelout', text: st.name + ' đã hết nhiên liệu' });
     },
@@ -199,9 +219,25 @@
       const speed = Math.hypot(rvx, rvy);
       const tilt = RS.Rocket.tiltDeg(rk, b);
       const a = Math.atan2(rk.y - b.y, rk.x - b.x);
+      const sr = RS.Terrain.surfaceRadius(b, a);
+      const water = RS.Terrain.isSea(b, a);
+      const slopeDeg = Math.abs(RS.Terrain.slope(b, a)) * 180 / Math.PI;
+      const pad = RS.Terrain.onPad(b, a);
+      rk.x = b.x + Math.cos(a) * (sr + RS.Rocket.extent(rk, b));
+      rk.y = b.y + Math.sin(a) * (sr + RS.Rocket.extent(rk, b));
+
+      // Tên lửa tấn công: chạm đâu cũng nổ.
+      if (VC.type === 'missile') {
+        RS.Rocket.explode(rk, 'Tên lửa chạm ' + (water ? 'mặt biển' : 'bề mặt') + ' ở ' + speed.toFixed(0) + ' m/s',
+          { body: b.id, speed, water, angle: a, missile: true });
+        return;
+      }
 
       let damage = 0;
       let explode = false;
+      let reason = null;
+      if (water) { explode = true; reason = 'Rơi xuống biển'; }
+      else if (slopeDeg > (C.terrain.maxSlopeDeg || 22) && !pad) { explode = true; reason = 'Hạ cánh trên sườn dốc ' + slopeDeg.toFixed(0) + '° – tàu bị đổ'; }
       if (speed > L.destroySpeed) explode = true;
       else if (speed > L.safeSpeed) damage += (speed - L.safeSpeed) * L.damagePerMps;
       if (tilt > L.crashTiltDeg) explode = true;
@@ -212,10 +248,8 @@
       rk.structure -= damage;
       if (rk.structure <= 0) explode = true;
       if (explode) {
-        // đặt lên bề mặt để vẽ vụ nổ đúng chỗ
-        rk.x = b.x + Math.cos(a) * (b.radius + RS.Rocket.extent(rk, b));
-        rk.y = b.y + Math.sin(a) * (b.radius + RS.Rocket.extent(rk, b));
-        RS.Rocket.explode(rk, 'Va chạm với ' + b.name + ' ở ' + speed.toFixed(1) + ' m/s', { body: b.id, speed });
+        RS.Rocket.explode(rk, (reason ? reason + ' (' + b.name + ', ' : 'Va chạm với ' + b.name + ' ở ') + speed.toFixed(1) + ' m/s' + (reason ? ')' : ''),
+          { body: b.id, speed, water, angle: a });
         return;
       }
       rk.landed = true;
@@ -225,7 +259,7 @@
       RS.Rocket.placeOnSurface(rk);
       const safe = damage === 0;
       rk.events.push({
-        type: 'land', body: b.id, safe, speed, tilt, damage,
+        type: 'land', body: b.id, safe, speed, tilt, damage, angle: a, slope: slopeDeg, pad: pad ? pad.id : null,
         text: (safe ? 'Hạ cánh an toàn trên ' : 'Hạ cánh mạnh trên ') + b.name +
           ' (' + speed.toFixed(1) + ' m/s, nghiêng ' + tilt.toFixed(0) + '°)' +
           (damage > 0 ? ' – cấu trúc -' + damage.toFixed(0) + '%' : ''),
@@ -253,6 +287,7 @@
       RS.Physics.gravity(sim, x, y, _g);
       let ax = _g.ax, ay = _g.ay;
       let distance = 0;
+      let hitBody = null;
       function add(t, hit) {
         const ox = x - dom.x, oy = y - dom.y;
         const prev = points[points.length - 1];
@@ -270,16 +305,27 @@
         vx += 0.5 * ax * dt; vy += 0.5 * ay * dt;
         let hit = false;
         for (const b of sim) {
-          if (Math.hypot(x - b.x, y - b.y) < b.radius) { hit = true; break; }
+          const dx = x - b.x, dy = y - b.y;
+          const d = Math.hypot(dx, dy);
+          if (d > b.radius + b.terrain.maxH + 50) continue;
+          if (d < RS.Terrain.surfaceRadius(b, Math.atan2(dy, dx))) { hit = true; hitBody = b; break; }
         }
         add((i + 1) * dt, hit);
         if (hit) break;
       }
-      return { t0, bodyIndex, bodyId: dom.id, points };
+      let impact = null;
+      if (hitBody && points.length) {
+        const lp = points[points.length - 1];
+        // điểm lưu tương đối so với dom; đổi về tương đối so với thiên thể bị va chạm
+        const wx = lp.x + dom.x, wy = lp.y + dom.y;
+        impact = { bodyId: hitBody.id, angle: Math.atan2(wy - hitBody.y, wx - hitBody.x), t: lp.t };
+      }
+      return { t0, bodyIndex, bodyId: dom.id, points, impact };
     },
   };
 
   const _g = { ax: 0, ay: 0 };
+  const _n = { x: 0, y: 0 };
   const _a0 = { ax: 0, ay: 0 };
   const _a1 = { ax: 0, ay: 0 };
 })();

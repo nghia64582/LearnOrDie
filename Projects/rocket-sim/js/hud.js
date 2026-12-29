@@ -28,7 +28,7 @@
         alt: $('h-alt'), pos: $('h-pos'), throttle: $('h-throttle'), throttleBar: $('h-throttlebar'),
         heading: $('h-heading'), body: $('h-body'), twr: $('h-twr'),
         peri: $('h-peri'), apo: $('h-apo'), stage: $('h-stage'), warp: $('h-warp'),
-        mission: $('h-mission'), missionList: $('h-missionlist'),
+        mission: $('h-mission'), missionList: $('h-missionlist'), missionName: $('h-mission-name'), missionInfo: $('h-missioninfo'),
         warnings: $('h-warnings'), gforce: $('h-g'), heat: $('h-heat'), mass: $('h-mass'), time: $('h-time'),
       };
     },
@@ -43,12 +43,12 @@
       const ux = dx / r, uy = dy / r;
       const vr = rvx * ux + rvy * uy;
       const vh = -rvx * uy + rvy * ux;
-      const alt = r - dom.radius - (rk.landed ? 0 : 0);
+      const alt = RS.Terrain.altitude(dom, rk.x, rk.y);
 
       els.speed.textContent = el.speed.toFixed(1) + ' m/s';
       els.vspeed.textContent = (vr >= 0 ? '+' : '') + vr.toFixed(1) + ' m/s';
       els.hspeed.textContent = vh.toFixed(1) + ' m/s';
-      els.alt.textContent = RS.fmtDist(Math.max(0, alt - (rk.landed ? RS.Rocket.extent(rk, dom) : 0)));
+      els.alt.textContent = RS.fmtDist(Math.max(0, alt - RS.Rocket.extent(rk, dom)));
       els.pos.textContent = '(' + (rk.x / 1000).toFixed(1) + ', ' + (rk.y / 1000).toFixed(1) + ') km';
       els.body.textContent = dom.name;
       els.throttle.textContent = Math.round(rk.throttle * 100) + '%';
@@ -90,16 +90,35 @@
         els.apo.textContent = !el.bound ? 'thoát quỹ đạo' : RS.fmtDist(el.ra - dom.radius);
       }
 
-      const m = game.missions;
-      const cur = RS.Missions.current(m);
-      els.mission.textContent = cur ? cur.text : 'Hoàn thành tất cả nhiệm vụ! 🎉';
-      els.missionList.innerHTML = C.missions
-        .map((mi, i) => '<li class="' + (m.done.includes(mi.id) ? 'done' : i === m.index ? 'cur' : '') + '">' + mi.text + '</li>')
-        .join('');
+      const m = game.mission;
+      if (m) {
+        els.missionName.textContent = m.def.icon + ' ' + m.def.name;
+        els.mission.textContent = m.def.objective(game, m);
+        const rows = [];
+        rows.push(['Thời gian', RS.fmtTime(m.time) + (m.def.timeLimit ? ' / ' + RS.fmtTime(m.def.timeLimit) : '')]);
+        const th = Math.atan2(rk.y - dom.y, rk.x - dom.x);
+        rows.push(['Địa hình', RS.Terrain.biomeName(dom, th)]);
+        if (m.def.info) for (const r2 of m.def.info(game, m)) rows.push(r2);
+        if (m.def.missile && game.prediction && game.prediction.impact && !rk.landed) {
+          const imp = game.prediction.impact;
+          const tg = m.targets && m.targets[0];
+          if (tg && imp.bodyId === tg.body) {
+            const b = RS.Planets.byId(bodies, tg.body);
+            rows.push(['Điểm rơi dự đoán lệch', RS.fmtDist(RS.Terrain.angleDiff(imp.angle, tg.theta) * b.radius)]);
+          }
+        }
+        els.missionInfo.innerHTML = rows.map((r2) => '<div class="row"><span>' + r2[0] + '</span><b>' + r2[1] + '</b></div>').join('');
+        if (m.def.campaign) {
+          const cm = m.campaign;
+          els.missionList.innerHTML = C.missions
+            .map((mi, i) => '<li class="' + (cm.done.includes(mi.id) ? 'done' : i === cm.index ? 'cur' : '') + '">' + mi.text + '</li>')
+            .join('');
+        } else els.missionList.innerHTML = '';
+      }
 
       // Cảnh báo
       const w = [];
-      if (st && fc / fcm < 0.15) w.push(fc <= 0 ? 'Hết nhiên liệu tầng hiện tại – bấm Space để tách tầng' : 'Sắp hết nhiên liệu');
+      if (st && fc / fcm < 0.15) w.push(fc <= 0 ? (rk.stageIndex < rk.stages.length - 1 ? 'Hết nhiên liệu tầng hiện tại – bấm Space để tách tầng' : 'Hết nhiên liệu') : 'Sắp hết nhiên liệu');
       if (rk.heat > C.hazards.heatFluxLimit * 0.6) w.push('Nhiệt độ cao!');
       if (rk.gForce > C.hazards.maxG * 0.85) w.push('Lực G cao!');
       if (!rk.landed && !rk.crashed) {

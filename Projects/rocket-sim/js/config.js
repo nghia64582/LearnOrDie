@@ -35,6 +35,16 @@
       },
     ],
 
+    // Địa hình thủ tục (xem js/terrain.js). seed đổi thì hình dạng bề mặt đổi theo.
+    terrain: {
+      earth: { seed: 20261229, samples: 16384, seaLevel: 0.5, mountainHeight: 2600, mountainLine: 1100, polarStart: 0.9 },
+      moon: { seed: 77, samples: 8192, craters: 70 },
+      mars: { seed: 4242, samples: 8192, craters: 45, polarStart: 0.93 },
+      maxSlopeDeg: 22,        // dốc hơn mức này khi hạ cánh = đổ / nổ
+      padBlend: 250,          // m: đoạn chuyển tiếp quanh vùng làm phẳng
+      detailZoom: 0.06,       // px/m: từ mức zoom này trở lên vẽ địa hình đa giác + cây cối
+    },
+
     rocket: {
       payloadMass: 600,   // khoang đầu (kg)
       length: 24,         // chiều dài tên lửa (m) – dùng để vẽ và tính điểm chạm đất
@@ -49,6 +59,29 @@
       throttleRate: 0.8,       // thay đổi ga mỗi giây khi giữ W/S
       dragCd: 0.5,
       dragArea: 12,            // m^2
+      type: 'rocket',
+    },
+
+    // Các loại phương tiện. Mỗi nhiệm vụ chọn một loại.
+    vehicles: {
+      lander: {
+        type: 'lander', name: 'Tàu đổ bộ',
+        payloadMass: 300, length: 9, width: 6, legSpan: 11,
+        stages: [{ name: 'Tàu đổ bộ', dryMass: 1400, fuelMass: 1600, thrust: 95000, isp: 310 }],
+        g0: 9.80665, rotateSpeed: 1.6, throttleRate: 1.2, dragCd: 0.6, dragArea: 14,
+      },
+      missile: {
+        type: 'missile', name: 'Tên lửa tấn công',
+        payloadMass: 60, length: 7, width: 1.2,
+        stages: [{ name: 'Động cơ', dryMass: 140, fuelMass: 110, thrust: 42000, isp: 230 }],
+        maxG: 40, g0: 9.80665, rotateSpeed: 2.2, throttleRate: 2.0, dragCd: 0.3, dragArea: 1.0,
+      },
+      interceptor: {
+        type: 'missile', name: 'Tên lửa đánh chặn',
+        payloadMass: 40, length: 6.5, width: 1.1,
+        stages: [{ name: 'Động cơ', dryMass: 120, fuelMass: 300, thrust: 80000, isp: 250 }],
+        maxG: 40, g0: 9.80665, rotateSpeed: 2.6, throttleRate: 2.0, dragCd: 0.25, dragArea: 0.25,
+      },
     },
 
     landing: {

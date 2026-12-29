@@ -42,7 +42,7 @@
     // Điều khiển liên tục: gọi mỗi khung hình với dt thực.
     applyContinuous(rk, dt) {
       if (!rk || rk.crashed) return;
-      const RC = RS.CONFIG.rocket;
+      const RC = rk.def || RS.CONFIG.rocket;
       if (RS.Input.down('KeyW', 'ShiftLeft', 'ShiftRight')) rk.throttle = Math.min(1, rk.throttle + RC.throttleRate * dt);
       if (RS.Input.down('KeyS', 'ControlLeft', 'ControlRight')) rk.throttle = Math.max(0, rk.throttle - RC.throttleRate * dt);
       let rot = 0;

@@ -6,11 +6,14 @@
 
   RS.Planets = {
     create() {
-      return C.bodies.map((b) => ({
+      const list = C.bodies.map((b) => ({
         ...b,
         mu: C.G * b.surfaceGravity * b.radius * b.radius,
+        terrain: null,
         x: 0, y: 0, vx: 0, vy: 0,
       }));
+      RS.Terrain.init(list);
+      return list;
     },
 
     byId(bodies, id) {

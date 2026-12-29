@@ -57,7 +57,9 @@
     const f = frameOf(b, rk);
     const ux = f.ux, uy = f.uy;
     const tx = -uy, ty = ux;
-    const origin = surface ? b.radius : Math.max(b.radius, f.d);
+    const terrH = RS.Terrain ? RS.Terrain.surfaceHeight(b, Math.atan2(uy, ux)) : 0;
+    const origin = surface ? b.radius + terrH : Math.max(b.radius + terrH, f.d);
+    const water = !!(impact && impact.water);
     const t = intensity(speed);
     let count = small ? Math.round(E.hardLandingCount) :
       Math.round(E.minCount + (E.maxCount - E.minCount) * t);
@@ -70,7 +72,8 @@
 
     let maxSpeed = 0, sumSpeed = 0;
     for (let i = 0; i < count; i++) {
-      const kind = small ? (i % 3 === 2 ? 'spark' : 'dust') : PATTERN[i % PATTERN.length];
+      let kind = small ? (i % 3 === 2 ? 'spark' : 'dust') : PATTERN[i % PATTERN.length];
+      if (water && !small) kind = i % 3 === 0 ? 'splash' : i % 3 === 1 ? 'drop' : 'foam';
       let angle;
       let slides = false;
       if (!surface) {
@@ -88,7 +91,7 @@
 
       const kindFactor = small ? rand(0.5, 1.2) : E.kindSpeed[kind];
       const v = base * kindFactor * rand(E.spread[0], E.spread[1]);
-      const lr = small ? E.lifetime.dust : E.lifetime[kind];
+      const lr = small ? E.lifetime.dust : (E.lifetime[kind] || E.lifetime.dust);
       const life = rand(lr[0], lr[1]);
 
       // Xuất phát ngay tại điểm chạm, hơi lệch ra phía trên mặt đất.
@@ -116,6 +119,8 @@
       if (kind === 'smoke') color = 'rgb(' + grey + ',' + grey + ',' + (grey + 4) + ')';
       else if (kind === 'debris') color = DEBRIS_COLORS[Math.floor(Math.random() * DEBRIS_COLORS.length)];
       else if (kind === 'dust') color = b.id === 'earth' ? '#c8b99a' : b.id === 'mars' ? '#e0a080' : '#d0d0d0';
+      if (kind === 'splash' || kind === 'foam') color = '#e8f6ff';
+      if (kind === 'drop') color = '#6fb6e8';
 
       S.list.push({
         bodyId: b.id, kind, x, y, vx: dx * v, vy: dy * v,
@@ -139,9 +144,17 @@
     }
   }
 
+  function surfR(b, ux, uy) {
+    return b.radius + (RS.Terrain ? RS.Terrain.surfaceHeight(b, Math.atan2(uy, ux)) : 0);
+  }
   function place(p, b, ux, uy) {
     p.x = ux * b.radius;
     p.y = uy * b.radius;
+  }
+  function placeT(p, b, ux, uy) {
+    const rr = surfR(b, ux, uy);
+    p.x = ux * rr;
+    p.y = uy * rr;
   }
 
   function groundStep(p, b, dt) {
@@ -181,7 +194,7 @@
 
       let r = Math.hypot(p.x, p.y) || 1;
       let ux = p.x / r, uy = p.y / r;
-      const rho = RS.Planets.density(b, r - b.radius);
+      const rho = RS.Planets.density(b, r - surfR(b, ux, uy));
 
       if (E.gravity) {
         const g = b.mu / Math.max(r * r, b.radius * b.radius);
@@ -196,7 +209,7 @@
         }
       }
       if (E.drag && rho > 0) {
-        const f = Math.exp(-rho * E.dragRates[p.kind] * dt);
+        const f = Math.exp(-rho * (E.dragRates[p.kind] || 1) * dt);
         p.vx *= f;
         p.vy *= f;
       }
@@ -206,13 +219,14 @@
       p.rot += p.spin * dt;
 
       r = Math.hypot(p.x, p.y);
-      if (r < b.radius) {
+      const ground = surfR(b, p.x / (r || 1), p.y / (r || 1));
+      if (r < ground) {
         if (r > 1e-9) { ux = p.x / r; uy = p.y / r; }
-        place(p, b, ux, uy);
+        placeT(p, b, ux, uy);
         const vn = p.vx * ux + p.vy * uy;
         let vt = -p.vx * uy + p.vy * ux;
         if (vn < 0) {
-          if (p.kind === 'smoke' || p.kind === 'dust') {
+          if (p.kind === 'smoke' || p.kind === 'dust' || p.kind === 'splash' || p.kind === 'foam') {
             p.state = 'sliding';
             p.vx = -uy * vt * 0.6;
             p.vy = ux * vt * 0.6;
@@ -250,7 +264,7 @@
   function clipOutside(ctx, b, cam, w, h) {
     const sx = w / 2 + (b.x - cam.x) * cam.zoom;
     const sy = h / 2 - (b.y - cam.y) * cam.zoom;
-    const r = b.radius * cam.zoom;
+    const r = (b.radius + Math.min(0, b.terrain ? b.terrain.minH : 0) - 5) * cam.zoom;
     ctx.beginPath();
     ctx.rect(-50, -50, w + 100, h + 100);
     if (r > 1.5 && sx + r > -50 && sx - r < w + 50 && sy + r > -50 && sy - r < h + 50) {
@@ -321,6 +335,28 @@
     clear() { S = fresh(); },
 
     explode(game, ev) { spawn(game, ev, false); },
+
+    // Khói đuôi khi đốt động cơ trong khí quyển.
+    trail(game, x, y, b, dx, dy) {
+      if (S.list.length > E.maxParticles) return;
+      const col = 170 + Math.floor(Math.random() * 50);
+      S.list.push({
+        bodyId: b.id, kind: 'smoke', x: x - b.x, y: y - b.y,
+        vx: dx * rand(4, 14) + rand(-4, 4), vy: dy * rand(4, 14) + rand(-4, 4),
+        age: 0, life: rand(1.2, 2.4), size: rand(1.2, 2.4),
+        color: 'rgb(' + col + ',' + col + ',' + col + ')',
+        rot: 0, spin: 0, bounces: 0, slides: false, state: 'air',
+      });
+    },
+
+    // Nổ phá hủy mục tiêu tại toạ độ thế giới (x, y).
+    burstAt(game, b, x, y, speed) {
+      const rk = game.rocket;
+      const save = { x: rk.x, y: rk.y };
+      rk.x = x; rk.y = y;
+      spawn(game, { impact: { body: b.id, speed: speed || 120 } }, false);
+      rk.x = save.x; rk.y = save.y;
+    },
     hardLanding(game, ev) { spawn(game, ev, true); },
 
     update(game, dt) {

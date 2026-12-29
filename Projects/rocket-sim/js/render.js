@@ -3,6 +3,8 @@
   'use strict';
   const RS = window.RS;
   const C = RS.CONFIG;
+  const TAU = Math.PI * 2;
+  const BIO = () => RS.Terrain.BIOME;
 
   // Nền sao cố định theo màn hình, có parallax nhẹ theo camera.
   const stars = [];
@@ -10,52 +12,470 @@
     stars.push({ x: Math.random(), y: Math.random(), s: Math.random() * 1.6 + 0.3, b: Math.random() * 0.6 + 0.4, p: Math.random() * 0.3 + 0.05 });
   }
 
-  function drawStars(ctx, w, h, cam) {
-    ctx.fillStyle = '#05060d';
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const lerp = (a, b, t) => a + (b - a) * t;
+  function mix(c1, c2, t) {
+    return 'rgb(' + Math.round(lerp(c1[0], c2[0], t)) + ',' + Math.round(lerp(c1[1], c2[1], t)) + ',' + Math.round(lerp(c1[2], c2[2], t)) + ')';
+  }
+
+  // Bầu trời: xanh gần mặt đất, chuyển dần sang đen khi lên cao trong khí quyển.
+  function drawSky(ctx, game, w, h) {
+    let best = 0; // 0 = không gian, 1 = sát mặt đất
+    const cam = game.cam;
+    for (const b of game.bodies) {
+      if (!b.atmosphere) continue;
+      const dx = cam.x - b.x, dy = cam.y - b.y;
+      const alt = Math.hypot(dx, dy) - RS.Terrain.surfaceRadius(b, Math.atan2(dy, dx));
+      const H = b.atmosphere.height;
+      if (alt > H * 1.6) continue;
+      // camera có nằm trong vùng nhìn thấy thiên thể không
+      const sx = w / 2 + (b.x - cam.x) * cam.zoom, sy = h / 2 - (b.y - cam.y) * cam.zoom;
+      const rr = (b.radius + H * 1.6) * cam.zoom;
+      if (sx + rr < 0 || sx - rr > w || sy + rr < 0 || sy - rr > h) continue;
+      const k = 1 - clamp(alt / (H * 1.3), 0, 1);
+      best = Math.max(best, k * k * (b.id === 'mars' ? 0.55 : 1));
+    }
+    if (best <= 0.001) {
+      ctx.fillStyle = '#05060d';
+      ctx.fillRect(0, 0, w, h);
+      return 0;
+    }
+    const mars = game.bodies.find((b) => b.id === 'mars');
+    const dm = mars ? Math.hypot(cam.x - mars.x, cam.y - mars.y) - mars.radius : 1e9;
+    const de = Math.hypot(cam.x, cam.y) - 60000;
+    const useMars = dm < de;
+    const top = useMars ? [60, 35, 30] : [8, 30, 90];
+    const bot = useMars ? [190, 130, 95] : [110, 180, 240];
+    const g = ctx.createLinearGradient(0, 0, 0, h);
+    g.addColorStop(0, mix([5, 6, 13], top, best));
+    g.addColorStop(1, mix([5, 6, 13], bot, best));
+    ctx.fillStyle = g;
     ctx.fillRect(0, 0, w, h);
+    return best;
+  }
+
+  function drawStars(ctx, w, h, cam, sky) {
+    const vis = 1 - sky;
+    if (vis <= 0.01) return;
     for (const st of stars) {
       let sx = (st.x * w - cam.x * cam.zoom * st.p * 0.002) % w;
       let sy = (st.y * h + cam.y * cam.zoom * st.p * 0.002) % h;
       if (sx < 0) sx += w;
       if (sy < 0) sy += h;
-      ctx.globalAlpha = st.b;
+      ctx.globalAlpha = st.b * vis;
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(sx, sy, st.s, st.s);
     }
     ctx.globalAlpha = 1;
   }
 
-  function drawBody(ctx, b, cam, w, h) {
-    const sx = w / 2 + (b.x - cam.x) * cam.zoom;
-    const sy = h / 2 - (b.y - cam.y) * cam.zoom;
-    const r = b.radius * cam.zoom;
-    if (sx + r * 1.4 < 0 || sx - r * 1.4 > w || sy + r * 1.4 < 0 || sy - r * 1.4 > h) return;
+  // ---------- màu bề mặt ----------
+  const SURF = {
+    0: '#2b6fb8', 1: '#5aa646', 2: '#2f7a36', 3: '#d9b56a', 4: '#e8f1f7', 5: '#7d756c',
+    6: '#b5562f', 7: '#5d5d63', 8: '#c8703f',
+  };
+  const DEEP = {
+    earth: '#1d4f8c', moon: '#4a4a4e', mars: '#7a3418',
+  };
+
+  function surfaceColor(b, i) {
+    const t = b.terrain;
+    const bio = t.bio[i];
+    const h = t.h[i];
+    if (b.id === 'earth') {
+      if (bio === 4) return h > 900 ? '#f4f8fb' : '#e3edf4';
+      if (bio === 5) return h > 1900 ? '#f1f4f6' : h > 1400 ? '#8d857b' : '#6f7a55';
+      return SURF[bio] || '#5aa646';
+    }
+    if (b.id === 'mars') {
+      if (bio === 4) return '#f3e6dc';
+      return h > 900 ? '#c8703f' : bio === 8 ? '#c9663a' : '#a8482a';
+    }
+    if (bio === 7) return '#55555b';
+    return h > 300 ? '#a0a0a4' : '#8a8a8e';
+  }
+
+  // ---------- mức nhìn xa: hình tròn + mảng màu ----------
+  function drawFar(ctx, b, sx, sy, r) {
+    const t = b.terrain;
+    ctx.fillStyle = b.id === 'earth' ? '#2b6fb8' : b.color;
+    ctx.beginPath(); ctx.arc(sx, sy, Math.max(r, 1.5), 0, Math.PI * 2); ctx.fill();
+    if (r < 6) return;
+    ctx.save();
+    ctx.beginPath(); ctx.arc(sx, sy, r, 0, Math.PI * 2); ctx.clip();
+    // các cung quần xã dọc chu vi, vẽ thành vành
+    const N = t.N;
+    const step = Math.max(1, Math.floor(N / Math.max(24, Math.min(720, r * 2))));
+    for (let i = 0; i < N; i += step) {
+      const a0 = (i / N) * TAU, a1 = ((i + step) / N) * TAU;
+      const bio = t.bio[i];
+      if (b.id === 'earth' && bio === 0) continue;
+      ctx.fillStyle = surfaceColor(b, i);
+      ctx.beginPath();
+      ctx.arc(sx, sy, r + 1, -a1, -a0);
+      ctx.arc(sx, sy, r * (b.id === 'earth' ? 0.0 : 0.0), -a0, -a1, true);
+      ctx.closePath();
+      ctx.fill();
+    }
+    if (b.id !== 'earth') {
+      // bóng tối nhẹ phía trong
+      const g = ctx.createRadialGradient(sx - r * 0.3, sy - r * 0.3, r * 0.2, sx, sy, r);
+      g.addColorStop(0, 'rgba(255,255,255,0.08)');
+      g.addColorStop(1, 'rgba(0,0,0,0.35)');
+      ctx.fillStyle = g;
+      ctx.fillRect(sx - r, sy - r, r * 2, r * 2);
+    }
+    ctx.restore();
+  }
+
+  // ---------- mức nhìn gần: đa giác địa hình ----------
+  // Trả về danh sách điểm bề mặt (góc) trong vùng nhìn thấy.
+  function visibleRange(b, cam, w, h) {
+    const dx = cam.x - b.x, dy = cam.y - b.y;
+    const dc = Math.hypot(dx, dy);
+    const viewR = Math.hypot(w, h) / 2 / cam.zoom;
+    const R = b.radius;
+    if (dc < R * 0.2) return { full: true };
+    const center = Math.atan2(dy, dx);
+    // nửa góc nhìn từ camera tới mép vùng nhìn, giới hạn
+    let half = Math.asin(clamp(viewR / dc, 0, 1)) + (viewR / R) * 0.6 + 0.05;
+    if (dc < viewR || half > PI_SAFE) return { full: true };
+    return { full: false, a0: center - half, a1: center + half };
+  }
+  const PI_SAFE = Math.PI * 0.98;
+
+  function drawNear(ctx, b, cam, w, h, time) {
+    const t = b.terrain;
+    const N = t.N;
+    const range = visibleRange(b, cam, w, h);
+    const px = (x) => w / 2 + (x - cam.x) * cam.zoom;
+    const py = (y) => h / 2 - (y - cam.y) * cam.zoom;
+    const sx = px(b.x), sy = py(b.y);
+
+    let i0, i1;
+    if (range.full) { i0 = 0; i1 = N; }
+    else {
+      i0 = Math.floor((RS.Terrain.wrapAngle(range.a0) / TAU) * N);
+      const span = range.a1 - range.a0;
+      i1 = i0 + Math.ceil((span / TAU) * N) + 1;
+    }
+    // bước lấy mẫu: khoảng 2 px giữa hai điểm
+    const arcPerSample = (TAU * b.radius) / N;
+    const stride = Math.max(1, Math.floor(2.5 / Math.max(1e-9, arcPerSample * cam.zoom)));
+
+    const angs = [], hs = [], gh = [];
+    for (let i = i0; i <= i1; i += stride) {
+      const idx = ((i % N) + N) % N;
+      const a = (i / N) * TAU;
+      angs.push(a);
+      hs.push(RS.Terrain.surfaceHeight(b, a));
+      gh.push(RS.Terrain.groundHeight(b, a));
+      idxRef.push(idx);
+    }
+    const inner = Math.max(0, b.radius + Math.min(0, t.minH) - b.radius * 0.35);
+
+    // Thân hành tinh: tô đặc phần bên trong trước (ổn định ở mọi mức zoom / cung nhìn),
+    // sau đó mới vẽ đường bao địa hình.
+    ctx.fillStyle = DEEP[b.id] || b.landColor;
+    ctx.beginPath();
+    ctx.arc(sx, sy, Math.max(1, (inner + 20) * cam.zoom), 0, TAU);
+    ctx.fill();
+    ctx.beginPath();
+    for (let k = 0; k < angs.length; k++) {
+      const r = b.radius + hs[k];
+      const X = px(b.x + Math.cos(angs[k]) * r), Y = py(b.y + Math.sin(angs[k]) * r);
+      if (k === 0) ctx.moveTo(X, Y); else ctx.lineTo(X, Y);
+    }
+    if (range.full) ctx.closePath();
+    else {
+      const aEnd = angs[angs.length - 1], aStart = angs[0];
+      ctx.arc(sx, sy, inner * cam.zoom, -aEnd, -aStart, true);
+      ctx.closePath();
+    }
+    ctx.fillStyle = DEEP[b.id] || b.landColor;
+    ctx.fill();
+
+    // Lớp mặt: tô từng đoạn theo quần xã, dày theo độ cao (vẽ dải từ bề mặt vào trong ~1.2 km)
+    const depth = b.id === 'earth' ? 900 : 600;
+    for (let k = 0; k < angs.length - 1; k++) {
+      const a = angs[k], a2 = angs[k + 1];
+      const r1 = b.radius + hs[k], r2 = b.radius + hs[k + 1];
+      const sea = b.id === 'earth' && gh[k] < 0 && hs[k] <= 0.01;
+      ctx.fillStyle = sea ? '#2b6fb8' : surfaceColor(b, idxRef[k]);
+      ctx.beginPath();
+      ctx.moveTo(px(b.x + Math.cos(a) * r1), py(b.y + Math.sin(a) * r1));
+      ctx.lineTo(px(b.x + Math.cos(a2) * r2), py(b.y + Math.sin(a2) * r2));
+      ctx.lineTo(px(b.x + Math.cos(a2) * (r2 - depth)), py(b.y + Math.sin(a2) * (r2 - depth)));
+      ctx.lineTo(px(b.x + Math.cos(a) * (r1 - depth)), py(b.y + Math.sin(a) * (r1 - depth)));
+      ctx.closePath();
+      ctx.fill();
+      // Viền cùng màu để không lộ khe hở khử răng cưa giữa các đoạn.
+      ctx.strokeStyle = ctx.fillStyle;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      if (sea && gh[k] < -300) {
+        // nước sâu đậm hơn
+        ctx.fillStyle = 'rgba(10,40,90,0.35)';
+        ctx.fill();
+      }
+    }
+    idxRef.length = 0;
+
+    // Sóng biển lấp lánh
+    if (b.id === 'earth' && cam.zoom > 0.15) {
+      ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+      ctx.lineWidth = Math.max(1, 1.2 * cam.zoom * 0.8);
+      ctx.beginPath();
+      let drawing = false;
+      for (let k = 0; k < angs.length; k++) {
+        const sea = gh[k] < 0 && hs[k] <= 0.01;
+        if (!sea) { drawing = false; continue; }
+        const a = angs[k];
+        const wob = Math.sin(a * b.radius / 35 + time * 2.2) * 1.2 + Math.sin(a * b.radius / 11 - time * 1.3) * 0.5;
+        const r = b.radius + wob;
+        const X = px(b.x + Math.cos(a) * r), Y = py(b.y + Math.sin(a) * r);
+        if (X < -20 || X > w + 20 || Y < -20 || Y > h + 20) { drawing = false; continue; }
+        if (!drawing) { ctx.moveTo(X, Y); drawing = true; } else ctx.lineTo(X, Y);
+      }
+      ctx.stroke();
+    }
+
+    drawDecorations(ctx, b, cam, w, h, angs, time);
+    drawPadsAndSites(ctx, b, cam, w, h);
+  }
+  const idxRef = [];
+
+  // ---------- trang trí: cây, đá, xương rồng, nhà ----------
+  function onScreen(X, Y, w, h, m) { return X > -m && X < w + m && Y > -m && Y < h + m; }
+
+  function drawDecorations(ctx, b, cam, w, h, angs, time) {
+    const z = cam.zoom;
+    if (z < 0.12 || angs.length < 2) return;
+    const px = (x) => w / 2 + (x - cam.x) * z;
+    const py = (y) => h / 2 - (y - cam.y) * z;
+    const a0 = angs[0], a1 = angs[angs.length - 1];
+    const spacing = 14; // m giữa các "ô" trang trí
+    const s0 = Math.floor((a0 * b.radius) / spacing), s1 = Math.ceil((a1 * b.radius) / spacing);
+    if (s1 - s0 > 4000) return;
+    const hash = RS.Terrain.hashInt;
+    let drawn = 0;
+    for (let s = s0; s <= s1 && drawn < 1500; s++) {
+      const jitter = (hash(s, 11) - 0.5) * spacing * 0.8;
+      const arc = s * spacing + jitter;
+      const a = arc / b.radius;
+      const bio = RS.Terrain.biome(b, a);
+      const sea = RS.Terrain.isSea(b, a);
+      if (sea) continue;
+      if (RS.Terrain.onPad(b, a)) continue;
+      const r = RS.Terrain.surfaceRadius(b, a);
+      const X = px(b.x + Math.cos(a) * r), Y = py(b.y + Math.sin(a) * r);
+      if (!onScreen(X, Y, w, h, 80)) continue;
+      const rnd = hash(s, 23), rnd2 = hash(s, 37);
+      drawn++;
+      ctx.save();
+      ctx.translate(X, Y);
+      ctx.rotate(-a + Math.PI / 2); // trục y địa phương hướng lên trời, x dọc bề mặt
+      if (b.id === 'earth') {
+        if (bio === 2) tree(ctx, z, 9 + rnd * 9, rnd2, false);
+        else if (bio === 1) {
+          if (rnd < 0.25) tree(ctx, z, 7 + rnd2 * 5, rnd2, false);
+          else grassTuft(ctx, z, rnd2);
+        } else if (bio === 3) {
+          if (rnd < 0.3) cactus(ctx, z, 4 + rnd2 * 3);
+          else if (rnd < 0.5) rock(ctx, z, 2 + rnd2 * 3, '#a88a55');
+          else dune(ctx, z, rnd2);
+        } else if (bio === 4) {
+          if (rnd < 0.35) tree(ctx, z, 8 + rnd2 * 6, rnd2, true);
+          else rock(ctx, z, 1.5 + rnd2 * 2, '#c9d6e0');
+        } else if (bio === 5) {
+          rock(ctx, z, 3 + rnd2 * 6, rnd < 0.5 ? '#6d665e' : '#8a8178');
+        }
+      } else if (b.id === 'mars') {
+        if (bio === 4) rock(ctx, z, 2 + rnd2 * 3, '#e6d3c6');
+        else if (rnd < 0.55) rock(ctx, z, 1.5 + rnd2 * 4, rnd2 < 0.5 ? '#8c3b20' : '#c46a3e');
+      } else {
+        if (rnd < 0.45) rock(ctx, z, 1.2 + rnd2 * 3.5, rnd2 < 0.5 ? '#6e6e72' : '#9a9a9e');
+      }
+      ctx.restore();
+    }
+  }
+
+  function tree(ctx, z, hgt, rnd, snowy) {
+    const H = hgt * z;
+    if (H < 1.5) { ctx.fillStyle = snowy ? '#3d5a48' : '#2c6b2f'; ctx.fillRect(-1, -2, 2, 2); return; }
+    const W = H * (0.45 + rnd * 0.2);
+    ctx.fillStyle = '#5a3a22';
+    ctx.fillRect(-H * 0.05, -H * 0.3, H * 0.1, H * 0.3);
+    if (rnd < 0.55 || snowy) {
+      // thông
+      for (let k = 0; k < 3; k++) {
+        const yb = -H * (0.2 + k * 0.25), yt = yb - H * 0.38;
+        const ww = W * (1 - k * 0.25);
+        ctx.fillStyle = snowy ? (k === 2 ? '#dfeaf0' : '#2f5440') : ['#1f5a28', '#276b30', '#2f7a36'][k];
+        ctx.beginPath(); ctx.moveTo(0, yt); ctx.lineTo(-ww / 2, yb); ctx.lineTo(ww / 2, yb); ctx.closePath(); ctx.fill();
+        if (snowy && k < 2) {
+          ctx.fillStyle = '#eef5f8';
+          ctx.beginPath(); ctx.moveTo(0, yt); ctx.lineTo(-ww * 0.22, yt + H * 0.14); ctx.lineTo(ww * 0.22, yt + H * 0.14); ctx.closePath(); ctx.fill();
+        }
+      }
+    } else {
+      // cây tán tròn
+      ctx.fillStyle = rnd < 0.8 ? '#2f7d32' : '#3f9440';
+      ctx.beginPath(); ctx.arc(0, -H * 0.62, W * 0.55, 0, TAU); ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,0.12)';
+      ctx.beginPath(); ctx.arc(-W * 0.15, -H * 0.72, W * 0.25, 0, TAU); ctx.fill();
+    }
+  }
+
+  function grassTuft(ctx, z, rnd) {
+    const H = (1 + rnd * 1.5) * z;
+    if (H < 1) return;
+    ctx.strokeStyle = '#3d8a36';
+    ctx.lineWidth = Math.max(1, 0.25 * z);
+    ctx.beginPath();
+    ctx.moveTo(0, 0); ctx.lineTo(-H * 0.5, -H);
+    ctx.moveTo(0, 0); ctx.lineTo(0, -H * 1.2);
+    ctx.moveTo(0, 0); ctx.lineTo(H * 0.5, -H);
+    ctx.stroke();
+  }
+
+  function cactus(ctx, z, hgt) {
+    const H = hgt * z;
+    if (H < 1.5) return;
+    ctx.strokeStyle = '#3f8a4a';
+    ctx.lineWidth = Math.max(1.2, H * 0.18);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(0, 0); ctx.lineTo(0, -H);
+    ctx.moveTo(0, -H * 0.45); ctx.lineTo(-H * 0.35, -H * 0.45); ctx.lineTo(-H * 0.35, -H * 0.75);
+    ctx.moveTo(0, -H * 0.55); ctx.lineTo(H * 0.35, -H * 0.55); ctx.lineTo(H * 0.35, -H * 0.9);
+    ctx.stroke();
+  }
+
+  function rock(ctx, z, size, color) {
+    const S = size * z;
+    if (S < 1.2) return;
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(-S * 0.6, 0); ctx.lineTo(-S * 0.35, -S * 0.55); ctx.lineTo(S * 0.1, -S * 0.7);
+    ctx.lineTo(S * 0.5, -S * 0.4); ctx.lineTo(S * 0.6, 0); ctx.closePath();
+    ctx.fill();
+  }
+
+  function dune(ctx, z, rnd) {
+    const S = (20 + rnd * 30) * z;
+    if (S < 3) return;
+    ctx.strokeStyle = 'rgba(150,110,50,0.35)';
+    ctx.lineWidth = Math.max(1, 0.6 * z);
+    ctx.beginPath();
+    ctx.moveTo(-S / 2, 0); ctx.quadraticCurveTo(0, -S * 0.12, S / 2, 0);
+    ctx.stroke();
+  }
+
+  // ---------- bệ, công trình ----------
+  function localFrame(ctx, b, theta, cam, w, h, extra) {
+    const z = cam.zoom;
+    const r = RS.Terrain.surfaceRadius(b, theta) + (extra || 0);
+    const X = w / 2 + (b.x + Math.cos(theta) * r - cam.x) * z;
+    const Y = h / 2 - (b.y + Math.sin(theta) * r - cam.y) * z;
+    ctx.translate(X, Y);
+    ctx.rotate(-theta + Math.PI / 2);
+    return { X, Y };
+  }
+
+  function drawPadsAndSites(ctx, b, cam, w, h) {
+    const z = cam.zoom;
+    for (const p of b.terrain.pads) {
+      const X = w / 2 + (b.x + Math.cos(p.theta) * (b.radius + p.level) - cam.x) * z;
+      const Y = h / 2 - (b.y + Math.sin(p.theta) * (b.radius + p.level) - cam.y) * z;
+      if (!onScreen(X, Y, w, h, 200)) continue;
+      ctx.save();
+      localFrame(ctx, b, p.theta, cam, w, h);
+      const hw = p.half * z;
+      ctx.fillStyle = '#6d6f78';
+      ctx.fillRect(-hw, -1.5 * z, hw * 2, 1.5 * z);
+      if (hw > 6) {
+        ctx.fillStyle = '#f2c230';
+        const n = Math.max(2, Math.floor(p.half / 6));
+        for (let k = -n; k < n; k++) if ((k + n) % 2 === 0) ctx.fillRect((k * p.half / n) * z, -1.5 * z, (p.half / n) * z, 0.5 * z);
+        ctx.strokeStyle = '#ffe066';
+        ctx.lineWidth = Math.max(1, 0.3 * z);
+        ctx.beginPath(); ctx.arc(0, -1.5 * z, Math.min(hw * 0.5, 8 * z), Math.PI, TAU); ctx.stroke();
+      }
+      if (p.label && hw > 8) {
+        ctx.fillStyle = '#ffe066';
+        ctx.font = 'bold 12px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(p.label, 0, -22 * Math.max(z, 0.6) - 6);
+      }
+      // tháp phóng nhỏ ở bệ phóng
+      if (p.id === 'launch' && hw > 4) {
+        ctx.strokeStyle = '#b03a3a';
+        ctx.lineWidth = Math.max(1, 0.6 * z);
+        const tx = hw * 0.8;
+        ctx.beginPath();
+        ctx.moveTo(tx, -1.5 * z); ctx.lineTo(tx, -40 * z);
+        for (let k = 1; k < 6; k++) { ctx.moveTo(tx - 3 * z, -(1.5 + k * 6) * z); ctx.lineTo(tx + 3 * z, -(1.5 + k * 6) * z); }
+        ctx.moveTo(tx - 3 * z, -1.5 * z); ctx.lineTo(tx - 3 * z, -40 * z);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+  }
+
+  function drawClouds(ctx, b, cam, w, h, time) {
+    if (b.id !== 'earth') return;
+    const z = cam.zoom;
+    if (z < 0.01) return;
+    const alt = 4500;
+    const r = b.radius + alt;
+    const pxPerM = z;
+    const count = 90;
+    ctx.save();
+    for (let i = 0; i < count; i++) {
+      const a = (i / count) * TAU + time * 0.0008 * (1 + (i % 3) * 0.3);
+      const rr = r + Math.sin(i * 7.3) * 600;
+      const X = w / 2 + (b.x + Math.cos(a) * rr - cam.x) * z;
+      const Y = h / 2 - (b.y + Math.sin(a) * rr - cam.y) * z;
+      const size = (500 + (i * 97) % 700) * pxPerM;
+      if (size < 2 || !onScreen(X, Y, w, h, size * 2)) continue;
+      ctx.translate(X, Y);
+      ctx.rotate(-a + Math.PI / 2);
+      ctx.fillStyle = 'rgba(255,255,255,0.55)';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, size, size * 0.28, 0, 0, TAU);
+      ctx.ellipse(size * 0.4, -size * 0.1, size * 0.5, size * 0.22, 0, 0, TAU);
+      ctx.ellipse(-size * 0.45, -size * 0.08, size * 0.45, size * 0.2, 0, 0, TAU);
+      ctx.fill();
+      ctx.rotate(a - Math.PI / 2);
+      ctx.translate(-X, -Y);
+    }
+    ctx.restore();
+  }
+
+  function drawBody(ctx, b, cam, w, h, time) {
+    const z = cam.zoom;
+    const sx = w / 2 + (b.x - cam.x) * z;
+    const sy = h / 2 - (b.y - cam.y) * z;
+    const r = b.radius * z;
+    const outer = (b.radius + (b.terrain ? Math.max(0, b.terrain.maxH) : 0) + (b.atmosphere ? b.atmosphere.height : 0)) * z;
+    if (sx + outer * 1.2 < 0 || sx - outer * 1.2 > w || sy + outer * 1.2 < 0 || sy - outer * 1.2 > h) return;
     if (b.atmosphere) {
-      const ra = (b.radius + b.atmosphere.height) * cam.zoom;
+      const ra = (b.radius + b.atmosphere.height) * z;
       const g = ctx.createRadialGradient(sx, sy, r * 0.95, sx, sy, Math.max(ra, r + 2));
       g.addColorStop(0, b.atmoColor + '0.55)');
       g.addColorStop(1, b.atmoColor + '0)');
       ctx.fillStyle = g;
       ctx.beginPath(); ctx.arc(sx, sy, Math.max(ra, r + 2), 0, Math.PI * 2); ctx.fill();
     }
-    ctx.fillStyle = b.color;
-    ctx.beginPath(); ctx.arc(sx, sy, Math.max(r, 1.5), 0, Math.PI * 2); ctx.fill();
-    // vài mảng "đất" cho có chi tiết
-    if (r > 12) {
-      ctx.save();
-      ctx.beginPath(); ctx.arc(sx, sy, r, 0, Math.PI * 2); ctx.clip();
-      ctx.fillStyle = b.landColor;
-      const seed = b.radius;
-      for (let i = 0; i < 7; i++) {
-        const a = i * 2.4 + seed;
-        const d = r * (0.3 + 0.5 * ((i * 37) % 10) / 10);
-        ctx.beginPath();
-        ctx.arc(sx + Math.cos(a) * d, sy + Math.sin(a) * d, r * (0.12 + 0.08 * (i % 3)), 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.restore();
+    const detail = z >= (C.terrain.detailZoom || 0.06) && r > 30;
+    if (detail) drawNear(ctx, b, cam, w, h, time);
+    else {
+      drawFar(ctx, b, sx, sy, r);
+      drawPadsAndSites(ctx, b, cam, w, h);
     }
-    if (r > 20) {
+    if (b.atmosphere) drawClouds(ctx, b, cam, w, h, time);
+    if (r > 20 && !detail) {
       ctx.fillStyle = 'rgba(255,255,255,0.8)';
       ctx.font = '12px sans-serif';
       ctx.textAlign = 'center';
@@ -77,54 +497,138 @@
     }
   }
 
+  // ---------- phương tiện ----------
+  function flame(ctx, x0, W, L, throttle, wide) {
+    const fl = L * (0.3 + 0.9 * throttle) * (0.85 + Math.random() * 0.3);
+    const layers = [
+      [1.0, wide, 'rgba(255,90,20,0.55)'],
+      [0.72, wide * 0.65, 'rgba(255,170,50,0.8)'],
+      [0.42, wide * 0.35, 'rgba(255,245,200,0.95)'],
+    ];
+    for (const [len, wd, col] of layers) {
+      const f = fl * len;
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.moveTo(x0, -wd); ctx.quadraticCurveTo(x0 - f * 0.5, -wd * 0.8, x0 - f, 0);
+      ctx.quadraticCurveTo(x0 - f * 0.5, wd * 0.8, x0, wd);
+      ctx.closePath(); ctx.fill();
+    }
+  }
+
   function drawRocket(ctx, rk, cam, w, h) {
     if (rk.crashed) return;
-    const sx = w / 2 + (rk.x - cam.x) * cam.zoom;
-    const sy = h / 2 - (rk.y - cam.y) * cam.zoom;
+    const z = cam.zoom;
+    const sx = w / 2 + (rk.x - cam.x) * z;
+    const sy = h / 2 - (rk.y - cam.y) * z;
+    const def = rk.def || C.rocket;
     const stagesLeft = rk.stages.length - rk.stageIndex;
-    const lenM = C.rocket.length * (stagesLeft >= 2 ? 1 : 0.6);
-    let L = lenM * cam.zoom;
-    let W = C.rocket.width * cam.zoom;
-    const tiny = L < 10;
+    const lenM = def.length * (stagesLeft >= 2 ? 1 : 0.6);
+    const L = lenM * z;
+    const W = def.width * z;
     ctx.save();
     ctx.translate(sx, sy);
-    if (tiny) {
-      // Ở xa: vẽ dấu tam giác dễ thấy
+    if (L < 10) {
       ctx.rotate(-rk.angle);
-      ctx.fillStyle = '#ffe066';
+      ctx.fillStyle = def.type === 'missile' ? '#ff7b5a' : '#ffe066';
       ctx.beginPath(); ctx.moveTo(9, 0); ctx.lineTo(-5, -5); ctx.lineTo(-5, 5); ctx.closePath(); ctx.fill();
       ctx.restore();
       return;
     }
-    ctx.rotate(-rk.angle); // canvas y hướng xuống
+    ctx.rotate(-rk.angle);
     const st = rk.stages[rk.stageIndex];
-    if (!rk.crashed && st && rk.throttle > 0 && st.fuel > 0 && !rk.landed || (!rk.crashed && st && rk.throttle > 0 && st.fuel > 0 && rk.landed)) {
-      const fl = L * (0.3 + 0.7 * rk.throttle) * (0.85 + Math.random() * 0.3);
-      const g = ctx.createLinearGradient(-L / 2, 0, -L / 2 - fl, 0);
-      g.addColorStop(0, 'rgba(255,240,160,0.95)');
-      g.addColorStop(0.5, 'rgba(255,150,40,0.8)');
-      g.addColorStop(1, 'rgba(255,60,0,0)');
-      ctx.fillStyle = g;
-      ctx.beginPath();
-      ctx.moveTo(-L / 2, -W * 0.4); ctx.lineTo(-L / 2 - fl, 0); ctx.lineTo(-L / 2, W * 0.4);
-      ctx.closePath(); ctx.fill();
+    const thrusting = st && rk.throttle > 0 && st.fuel > 0;
+    if (def.type === 'missile') {
+      if (thrusting) flame(ctx, -L / 2 - W * 0.3, W, L * 0.8, rk.throttle, W * 0.45);
+      // loa phụt
+      ctx.fillStyle = '#444';
+      ctx.beginPath(); ctx.moveTo(-L / 2, -W * 0.3); ctx.lineTo(-L / 2 - W * 0.35, -W * 0.45); ctx.lineTo(-L / 2 - W * 0.35, W * 0.45); ctx.lineTo(-L / 2, W * 0.3); ctx.closePath(); ctx.fill();
+      // thân
+      ctx.fillStyle = '#6b7a4a';
+      ctx.fillRect(-L / 2, -W / 2, L * 0.78, W);
+      ctx.fillStyle = '#3e4a2a';
+      ctx.fillRect(-L * 0.05, -W / 2, L * 0.06, W);
+      ctx.fillRect(-L * 0.3, -W / 2, L * 0.04, W);
+      // đầu đạn
+      ctx.fillStyle = '#c9ccd0';
+      ctx.beginPath(); ctx.moveTo(L / 2, 0); ctx.quadraticCurveTo(L * 0.36, -W / 2, L * 0.28, -W / 2); ctx.lineTo(L * 0.28, W / 2); ctx.quadraticCurveTo(L * 0.36, W / 2, L / 2, 0); ctx.fill();
+      ctx.fillStyle = '#d64545';
+      ctx.beginPath(); ctx.moveTo(L / 2, 0); ctx.lineTo(L * 0.42, -W * 0.22); ctx.lineTo(L * 0.42, W * 0.22); ctx.closePath(); ctx.fill();
+      // cánh đuôi + cánh lái
+      ctx.fillStyle = '#4d5936';
+      for (const s of [-1, 1]) {
+        ctx.beginPath(); ctx.moveTo(-L * 0.25, s * W / 2); ctx.lineTo(-L / 2 - W * 0.2, s * W * 1.6); ctx.lineTo(-L / 2, s * W / 2); ctx.closePath(); ctx.fill();
+        ctx.beginPath(); ctx.moveTo(L * 0.2, s * W / 2); ctx.lineTo(L * 0.1, s * W * 0.95); ctx.lineTo(L * 0.02, s * W / 2); ctx.closePath(); ctx.fill();
+      }
+      ctx.restore();
+      return;
     }
-    // thân
-    ctx.fillStyle = '#e8e8ee';
+    if (thrusting) flame(ctx, -L / 2 - W * 0.2, W, L, rk.throttle, W * 0.42);
+    if (def.type === 'lander') {
+      // chân đáp
+      ctx.strokeStyle = '#b8bcc6';
+      ctx.lineWidth = Math.max(1, W * 0.08);
+      for (const s of [-1, 1]) {
+        ctx.beginPath();
+        ctx.moveTo(-L * 0.1, s * W * 0.4); ctx.lineTo(-L * 0.42, s * W * 0.95); ctx.lineTo(-L * 0.5 - W * 0.1, s * W * 0.95);
+        ctx.moveTo(-L * 0.3, s * W * 0.45); ctx.lineTo(-L * 0.36, s * W * 0.8);
+        ctx.stroke();
+        ctx.fillStyle = '#555';
+        ctx.fillRect(-L * 0.52 - W * 0.1, s * W * 0.95 - W * 0.05, W * 0.35, W * 0.1);
+      }
+      // loa phụt
+      ctx.fillStyle = '#3a3a40';
+      ctx.beginPath(); ctx.moveTo(-L * 0.36, -W * 0.18); ctx.lineTo(-L / 2 - W * 0.15, -W * 0.32); ctx.lineTo(-L / 2 - W * 0.15, W * 0.32); ctx.lineTo(-L * 0.36, W * 0.18); ctx.closePath(); ctx.fill();
+      // thân dưới (bọc vàng)
+      ctx.fillStyle = '#d4a93a';
+      ctx.fillRect(-L * 0.36, -W / 2, L * 0.42, W);
+      ctx.strokeStyle = 'rgba(0,0,0,0.25)';
+      ctx.lineWidth = 1;
+      for (let k = 0; k < 4; k++) { const x = -L * 0.34 + k * L * 0.1; ctx.beginPath(); ctx.moveTo(x, -W / 2); ctx.lineTo(x, W / 2); ctx.stroke(); }
+      // khoang trên
+      ctx.fillStyle = '#dfe3ea';
+      ctx.beginPath();
+      ctx.moveTo(L * 0.06, -W / 2); ctx.lineTo(L * 0.3, -W * 0.38); ctx.lineTo(L * 0.42, -W * 0.2);
+      ctx.lineTo(L * 0.42, W * 0.2); ctx.lineTo(L * 0.3, W * 0.38); ctx.lineTo(L * 0.06, W / 2);
+      ctx.closePath(); ctx.fill();
+      // cửa sổ
+      ctx.fillStyle = '#2b4a7a';
+      ctx.beginPath(); ctx.arc(L * 0.22, -W * 0.12, W * 0.11, 0, TAU); ctx.fill();
+      ctx.beginPath(); ctx.arc(L * 0.22, W * 0.12, W * 0.11, 0, TAU); ctx.fill();
+      // ăng ten
+      ctx.strokeStyle = '#ccc';
+      ctx.beginPath(); ctx.moveTo(L * 0.42, 0); ctx.lineTo(L * 0.52, 0); ctx.stroke();
+      ctx.restore();
+      return;
+    }
+    // tên lửa 2 tầng
+    ctx.fillStyle = '#3a3a40';
+    ctx.beginPath(); ctx.moveTo(-L / 2, -W * 0.3); ctx.lineTo(-L / 2 - W * 0.25, -W * 0.42); ctx.lineTo(-L / 2 - W * 0.25, W * 0.42); ctx.lineTo(-L / 2, W * 0.3); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#ececf2';
     ctx.fillRect(-L / 2, -W / 2, L * 0.75, W);
     if (stagesLeft >= 2) {
-      ctx.fillStyle = '#c9ccd6';
+      ctx.fillStyle = '#d6d8e0';
       ctx.fillRect(-L / 2, -W / 2, L * 0.45, W);
-      ctx.strokeStyle = '#555';
-      ctx.beginPath(); ctx.moveTo(-L / 2 + L * 0.45, -W / 2); ctx.lineTo(-L / 2 + L * 0.45, W / 2); ctx.stroke();
+      ctx.fillStyle = '#2d2f36';
+      ctx.fillRect(-L / 2 + L * 0.44, -W / 2, L * 0.015, W);
+      // sọc
+      ctx.fillStyle = '#d64545';
+      ctx.fillRect(-L / 2 + L * 0.08, -W / 2, L * 0.03, W);
     }
+    ctx.fillStyle = '#d64545';
+    ctx.fillRect(L * 0.05, -W / 2, L * 0.025, W);
+    // bóng đổ bên thân
+    ctx.fillStyle = 'rgba(0,0,0,0.12)';
+    ctx.fillRect(-L / 2, W * 0.25, L * 0.75, W * 0.25);
+    // cửa sổ
+    ctx.fillStyle = '#2b4a7a';
+    ctx.beginPath(); ctx.arc(L * 0.15, 0, W * 0.13, 0, TAU); ctx.fill();
     // mũi
     ctx.fillStyle = '#d64545';
-    ctx.beginPath(); ctx.moveTo(L / 2, 0); ctx.lineTo(L * 0.25, -W / 2); ctx.lineTo(L * 0.25, W / 2); ctx.closePath(); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(L / 2, 0); ctx.quadraticCurveTo(L * 0.36, -W * 0.5, L * 0.25, -W / 2); ctx.lineTo(L * 0.25, W / 2); ctx.quadraticCurveTo(L * 0.36, W * 0.5, L / 2, 0); ctx.fill();
     // cánh
     ctx.fillStyle = '#b03030';
-    ctx.beginPath(); ctx.moveTo(-L / 2 + L * 0.18, -W / 2); ctx.lineTo(-L / 2, -W * 1.1); ctx.lineTo(-L / 2, -W / 2); ctx.closePath(); ctx.fill();
-    ctx.beginPath(); ctx.moveTo(-L / 2 + L * 0.18, W / 2); ctx.lineTo(-L / 2, W * 1.1); ctx.lineTo(-L / 2, W / 2); ctx.closePath(); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(-L / 2 + L * 0.18, -W / 2); ctx.lineTo(-L / 2 - L * 0.02, -W * 1.2); ctx.lineTo(-L / 2, -W / 2); ctx.closePath(); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(-L / 2 + L * 0.18, W / 2); ctx.lineTo(-L / 2 - L * 0.02, W * 1.2); ctx.lineTo(-L / 2, W / 2); ctx.closePath(); ctx.fill();
     ctx.restore();
   }
 
@@ -219,7 +723,17 @@
     flush();
 
     if (last.hit && elapsed <= last.t) {
-      const lx = sx(last.x), ly = sy(last.y);
+      // Đưa dấu X về đúng mặt địa hình (điểm cuối có thể nằm dưới bề mặt).
+      let mx = last.x, my = last.y;
+      if (pred.impact) {
+        const hb = RS.Planets.byId(game.bodies, pred.impact.bodyId);
+        if (hb) {
+          const rr = RS.Terrain.surfaceRadius(hb, pred.impact.angle);
+          mx = hb.x + Math.cos(pred.impact.angle) * rr - body.x;
+          my = hb.y + Math.sin(pred.impact.angle) * rr - body.y;
+        }
+      }
+      const lx = sx(mx), ly = sy(my);
       ctx.setLineDash([]);
       ctx.lineDashOffset = 0;
       ctx.lineCap = 'butt';
@@ -290,15 +804,234 @@
     ctx.restore();
   }
 
-  function drawPad(ctx, bodies, cam, w, h) {
-    const e = RS.Planets.byId(bodies, 'earth');
-    const px = e.x, py = e.y + e.radius;
-    const sx = w / 2 + (px - cam.x) * cam.zoom;
-    const sy = h / 2 - (py - cam.y) * cam.zoom;
-    const pw = 30 * cam.zoom;
-    if (pw < 2) return;
-    ctx.fillStyle = '#777';
-    ctx.fillRect(sx - pw / 2, sy - 2 * cam.zoom, pw, 2 * cam.zoom);
+
+  // ---------- đối tượng nhiệm vụ ----------
+  function drawTargets(ctx, game, cam, w, h) {
+    const m = game.mission;
+    if (!m) return;
+    const z = cam.zoom;
+    const time = game.simTime;
+    for (const tg of m.targets || []) {
+      const b = RS.Planets.byId(game.bodies, tg.body);
+      const r = RS.Terrain.surfaceRadius(b, tg.theta) + (tg.alt || 0);
+      const X = w / 2 + (b.x + Math.cos(tg.theta) * r - cam.x) * z;
+      const Y = h / 2 - (b.y + Math.sin(tg.theta) * r - cam.y) * z;
+      const destroyed = tg.destroyed;
+      if (onScreen(X, Y, w, h, 120)) {
+        ctx.save();
+        ctx.translate(X, Y);
+        if (tg.kind !== 'plane') ctx.rotate(-tg.theta + Math.PI / 2);
+        if (destroyed) drawWreck(ctx, z, tg.kind);
+        else if (tg.kind === 'bunker') drawBunker(ctx, z);
+        else if (tg.kind === 'ship') drawShip(ctx, z, tg.dir, time);
+        else if (tg.kind === 'plane') drawPlane(ctx, z, tg, b);
+        ctx.restore();
+      }
+      if (!destroyed && tg.alive !== false) marker(ctx, X, Y, w, h, tg.label || 'Mục tiêu', '#ff5a5a', time);
+    }
+    // thành phố
+    if (m.city) {
+      const b = RS.Planets.byId(game.bodies, m.city.body);
+      const th = m.city.theta;
+      const r = RS.Terrain.surfaceRadius(b, th);
+      const X = w / 2 + (b.x + Math.cos(th) * r - cam.x) * z;
+      const Y = h / 2 - (b.y + Math.sin(th) * r - cam.y) * z;
+      if (onScreen(X, Y, w, h, 600)) {
+        ctx.save();
+        ctx.translate(X, Y);
+        ctx.rotate(-th + Math.PI / 2);
+        drawCity(ctx, z, m.city.destroyed);
+        ctx.restore();
+      }
+      marker(ctx, X, Y - 40 * z, w, h, 'Thành phố', '#7ed957', time);
+    }
+    // vật thể đạn đạo
+    const inc = m.incoming;
+    if (inc) {
+      const X = w / 2 + (inc.x - cam.x) * z;
+      const Y = h / 2 - (inc.y - cam.y) * z;
+      if (inc.alive) {
+        ctx.save();
+        ctx.translate(X, Y);
+        ctx.rotate(-Math.atan2(inc.vy, inc.vx));
+        const L = Math.max(8, 6 * z);
+        ctx.fillStyle = '#ffb347';
+        ctx.beginPath(); ctx.moveTo(L / 2, 0); ctx.lineTo(-L / 2, -L * 0.2); ctx.lineTo(-L / 2, L * 0.2); ctx.closePath(); ctx.fill();
+        ctx.restore();
+        marker(ctx, X, Y, w, h, 'Vật thể lạ', '#ffb347', time);
+      }
+    }
+    // trạm vũ trụ
+    if (m.station) {
+      const sp = m.def.stationPos(game, m);
+      const X = w / 2 + (sp.x - cam.x) * z;
+      const Y = h / 2 - (sp.y - cam.y) * z;
+      ctx.save();
+      ctx.translate(X, Y);
+      const S = Math.max(10, 30 * z);
+      ctx.fillStyle = '#cfd6e4';
+      ctx.fillRect(-S * 0.15, -S * 0.15, S * 0.3, S * 0.3);
+      ctx.fillStyle = '#2f5fb0';
+      ctx.fillRect(-S * 0.9, -S * 0.12, S * 0.6, S * 0.24);
+      ctx.fillRect(S * 0.3, -S * 0.12, S * 0.6, S * 0.24);
+      ctx.strokeStyle = '#9fb4d8';
+      ctx.lineWidth = 1;
+      for (let k = 1; k < 4; k++) {
+        ctx.beginPath(); ctx.moveTo(-S * 0.9 + k * S * 0.15, -S * 0.12); ctx.lineTo(-S * 0.9 + k * S * 0.15, S * 0.12); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(S * 0.3 + k * S * 0.15, -S * 0.12); ctx.lineTo(S * 0.3 + k * S * 0.15, S * 0.12); ctx.stroke();
+      }
+      ctx.restore();
+      marker(ctx, X, Y, w, h, 'Trạm vũ trụ', '#8fd3ff', time);
+    }
+    // dấu đón đầu
+    if (m.leadHint && game.state !== 'menu') {
+      const L = m.leadHint;
+      const X = w / 2 + (L.x - cam.x) * z;
+      const Y = h / 2 - (L.y - cam.y) * z;
+      if (onScreen(X, Y, w, h, 20)) {
+        ctx.save();
+        ctx.strokeStyle = '#ffe066';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(X, Y - 9); ctx.lineTo(X + 9, Y); ctx.lineTo(X, Y + 9); ctx.lineTo(X - 9, Y); ctx.closePath();
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+    // điểm rơi dự đoán của tên lửa so với mục tiêu
+    if (m.def.missile && game.prediction && game.prediction.impact && !game.rocket.crashed && !game.rocket.landed) {
+      const imp = game.prediction.impact;
+      const b = RS.Planets.byId(game.bodies, imp.bodyId);
+      if (b) {
+        const r = RS.Terrain.surfaceRadius(b, imp.angle);
+        const X = w / 2 + (b.x + Math.cos(imp.angle) * r - cam.x) * z;
+        const Y = h / 2 - (b.y + Math.sin(imp.angle) * r - cam.y) * z;
+        if (onScreen(X, Y, w, h, 20)) {
+          ctx.save();
+          ctx.strokeStyle = '#ff5a5a';
+          ctx.lineWidth = 2;
+          ctx.beginPath(); ctx.arc(X, Y, 8, 0, TAU); ctx.stroke();
+          ctx.restore();
+        }
+      }
+    }
+  }
+
+  function marker(ctx, X, Y, w, h, label, color, time) {
+    ctx.save();
+    if (onScreen(X, Y, w, h, 0)) {
+      const pulse = 14 + Math.sin(time * 4) * 3;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.arc(X, Y, pulse + 8, 0, TAU); ctx.stroke();
+      ctx.fillStyle = color;
+      ctx.font = 'bold 11px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(label, X, Y - pulse - 14);
+    } else {
+      // mũi tên ở mép màn hình
+      const margin = 30;
+      const ang = Math.atan2(Y - h / 2, X - w / 2);
+      const hw = w / 2 - margin, hh = h / 2 - margin;
+      const t = Math.min(hw / Math.max(Math.abs(Math.cos(ang)), 1e-6), hh / Math.max(Math.abs(Math.sin(ang)), 1e-6));
+      const ax = w / 2 + Math.cos(ang) * t, ay = h / 2 + Math.sin(ang) * t;
+      ctx.translate(ax, ay);
+      ctx.rotate(ang);
+      ctx.fillStyle = color;
+      ctx.beginPath(); ctx.moveTo(12, 0); ctx.lineTo(-6, -7); ctx.lineTo(-6, 7); ctx.closePath(); ctx.fill();
+      ctx.rotate(-ang);
+      ctx.fillStyle = color;
+      ctx.font = 'bold 11px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(label, -Math.cos(ang) * 30, -Math.sin(ang) * 30 + 4);
+    }
+    ctx.restore();
+  }
+
+  function drawBunker(ctx, z) {
+    const S = Math.max(0.6, z);
+    ctx.fillStyle = '#6b6f5a';
+    ctx.beginPath();
+    ctx.moveTo(-22 * S, 0); ctx.lineTo(-18 * S, -10 * S); ctx.lineTo(18 * S, -10 * S); ctx.lineTo(22 * S, 0); ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#4f5344';
+    ctx.fillRect(-10 * S, -16 * S, 20 * S, 6 * S);
+    ctx.fillStyle = '#222';
+    ctx.fillRect(-6 * S, -8 * S, 4 * S, 3 * S);
+    ctx.fillRect(2 * S, -8 * S, 4 * S, 3 * S);
+    // cột cờ
+    ctx.strokeStyle = '#ddd'; ctx.lineWidth = Math.max(1, S);
+    ctx.beginPath(); ctx.moveTo(14 * S, -10 * S); ctx.lineTo(14 * S, -26 * S); ctx.stroke();
+    ctx.fillStyle = '#d64545';
+    ctx.fillRect(14 * S, -26 * S, 7 * S, 4 * S);
+  }
+
+  function drawShip(ctx, z, dir, time) {
+    const S = Math.max(0.5, z);
+    ctx.scale(dir < 0 ? -1 : 1, 1);
+    const bob = Math.sin(time * 1.5) * 0.6 * S;
+    ctx.translate(0, bob);
+    ctx.fillStyle = '#5b6470';
+    ctx.beginPath();
+    ctx.moveTo(-40 * S, -6 * S); ctx.lineTo(36 * S, -6 * S); ctx.lineTo(46 * S, -1 * S); ctx.lineTo(34 * S, 3 * S); ctx.lineTo(-36 * S, 3 * S);
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#8d97a5';
+    ctx.fillRect(-22 * S, -16 * S, 26 * S, 10 * S);
+    ctx.fillRect(-8 * S, -24 * S, 10 * S, 8 * S);
+    ctx.fillStyle = '#3b414a';
+    ctx.fillRect(-2 * S, -32 * S, 2 * S, 8 * S);
+    // pháo
+    ctx.fillStyle = '#2f343b';
+    ctx.fillRect(14 * S, -11 * S, 10 * S, 5 * S);
+    ctx.fillRect(22 * S, -10 * S, 10 * S, 1.5 * S);
+  }
+
+  function drawPlane(ctx, z, tg, b) {
+    const S = Math.max(0.6, z);
+    const dir = tg.dir || 1;
+    // hướng bay theo tiếp tuyến
+    const head = tg.theta + (dir > 0 ? 0 : Math.PI);
+    ctx.rotate(-head);
+    ctx.fillStyle = '#9aa3ad';
+    ctx.beginPath();
+    ctx.moveTo(16 * S, 0); ctx.lineTo(8 * S, -2.5 * S); ctx.lineTo(-12 * S, -2.5 * S); ctx.lineTo(-16 * S, -8 * S);
+    ctx.lineTo(-18 * S, -8 * S); ctx.lineTo(-16 * S, 0); ctx.lineTo(-18 * S, 2 * S); ctx.lineTo(-12 * S, 2.5 * S); ctx.lineTo(8 * S, 2.5 * S);
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#6d7680';
+    ctx.beginPath(); ctx.moveTo(2 * S, 0); ctx.lineTo(-8 * S, 12 * S); ctx.lineTo(-12 * S, 12 * S); ctx.lineTo(-5 * S, 0); ctx.closePath(); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(2 * S, 0); ctx.lineTo(-6 * S, -9 * S); ctx.lineTo(-10 * S, -9 * S); ctx.lineTo(-5 * S, 0); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#2b4a7a';
+    ctx.beginPath(); ctx.arc(9 * S, -0.5 * S, 1.8 * S, 0, TAU); ctx.fill();
+  }
+
+  function drawWreck(ctx, z, kind) {
+    const S = Math.max(0.5, z);
+    ctx.fillStyle = '#2a2420';
+    ctx.beginPath();
+    ctx.moveTo(-24 * S, 0); ctx.lineTo(-14 * S, -6 * S); ctx.lineTo(-4 * S, -3 * S); ctx.lineTo(8 * S, -8 * S); ctx.lineTo(20 * S, -2 * S); ctx.lineTo(24 * S, 0);
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = 'rgba(80,80,80,0.5)';
+    ctx.beginPath(); ctx.arc(0, -14 * S, 10 * S, 0, TAU); ctx.fill();
+  }
+
+  function drawCity(ctx, z, destroyed) {
+    const S = z;
+    if (S < 0.02) return;
+    const hs = [40, 70, 55, 90, 35, 60, 80, 45, 65, 50];
+    for (let i = 0; i < hs.length; i++) {
+      const x = (-450 + i * 95) * S;
+      const bw = 60 * S, bh = hs[i] * S * (destroyed ? 0.35 : 1);
+      if (bw < 0.7) continue;
+      ctx.fillStyle = destroyed ? '#4a4038' : ['#8d99ae', '#a8b4c8', '#7b879c'][i % 3];
+      ctx.fillRect(x, -bh, bw, bh);
+      if (!destroyed && bw > 6) {
+        ctx.fillStyle = '#ffe9a0';
+        for (let yy = 6; yy < hs[i] - 6; yy += 12) for (let xx = 8; xx < 52; xx += 14) {
+          if ((i * 7 + yy + xx) % 3 === 0) continue;
+          ctx.fillRect(x + xx * S, -bh + yy * S, 6 * S, 6 * S);
+        }
+      }
+    }
   }
 
   const shakeOffset = { x: 0, y: 0 };
@@ -308,18 +1041,14 @@
       let cam = game.cam;
       const sh = RS.Particles.shake(shakeOffset);
       if (cam.zoom > 0 && (sh.x || sh.y)) {
-        cam = {
-          x: cam.x - sh.x / cam.zoom,
-          y: cam.y + sh.y / cam.zoom,
-          zoom: cam.zoom,
-          targetZoom: cam.targetZoom,
-        };
+        cam = { x: cam.x - sh.x / cam.zoom, y: cam.y + sh.y / cam.zoom, zoom: cam.zoom, targetZoom: cam.targetZoom };
       }
-      drawStars(ctx, w, h, cam);
+      const sky = drawSky(ctx, game, w, h);
+      drawStars(ctx, w, h, cam, sky);
       drawOrbits(ctx, game.bodies, cam, w, h);
-      for (const b of game.bodies) drawBody(ctx, b, cam, w, h);
-      drawPad(ctx, game.bodies, cam, w, h);
+      for (const b of game.bodies) drawBody(ctx, b, cam, w, h, game.simTime);
       if (game.state !== 'menu' && !game.rocket.crashed) drawPrediction(ctx, game.prediction, game, cam, w, h);
+      drawTargets(ctx, game, cam, w, h);
       drawRocket(ctx, game.rocket, cam, w, h);
       RS.Particles.draw(ctx, game, cam, w, h);
       drawOffscreenArrows(ctx, game.bodies, cam, w, h);

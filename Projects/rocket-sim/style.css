@@ -50,3 +50,21 @@ button.small { font-size: 12px; padding: 4px 10px; }
 /* Nền mờ nhẹ để vẫn thấy vụ nổ; đặt bảng thông báo ở phía trên. */
 #crash.overlay { background: rgba(0,0,0,0.18); align-items: flex-start; padding-top: 12vh; pointer-events: none; }
 #crash .box { background: rgba(12,18,38,0.88); pointer-events: auto; }
+
+.overlay .box.wide { max-width: 980px; width: 92vw; max-height: 92vh; overflow: auto; padding: 18px 22px; }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 10px; margin: 12px 0; text-align: left; }
+.card { background: #131c38; border: 1px solid rgba(255,255,255,0.15); border-radius: 10px; padding: 10px 12px; cursor: pointer; color: #e6e9f0; text-align: left; font-size: 13px; }
+.card:hover { background: #1b2a52; border-color: #8fb8ff; }
+.card .cname { font-weight: 700; font-size: 14px; margin-bottom: 4px; }
+.card .cdesc { color: #aab3c5; font-size: 12px; line-height: 1.4; min-height: 48px; }
+.card .cmeta { display: flex; justify-content: space-between; margin-top: 6px; font-size: 12px; }
+.card .diff-1 { color: #7ed957; } .card .diff-2 { color: #ffe066; } .card .diff-3 { color: #ff8a65; }
+.card .stars { color: #ffd54a; letter-spacing: 1px; }
+.card.campaign { border-color: #8fb8ff; background: #16244a; }
+button.secondary { background: #2a3350; margin-left: 6px; }
+button.secondary:hover { background: #3a4670; }
+.stars { font-size: 26px; color: #ffd54a; letter-spacing: 3px; margin: 6px 0 12px; }
+.mname { color: #8fb8ff; font-weight: 700; margin-bottom: 4px; }
+#h-missioninfo { margin-bottom: 6px; }
+#h-missioninfo .row b { color: #fff; }
+#result.overlay { background: rgba(0,0,0,0.25); align-items: flex-start; padding-top: 12vh; }

@@ -53,13 +53,41 @@ Lưu ý về tua thời gian:
 
 Khi tên lửa va chạm mạnh với bề mặt sẽ có **hiệu ứng nổ**: lửa, tia lửa, khói và mảnh vỡ bắn ra. Tốc độ va chạm càng cao thì càng nhiều hạt và hạt bay càng nhanh. Hạt chịu trọng lực, lực cản khí quyển (Mặt Trăng không có lực cản), nảy và dừng lại trên mặt đất. Hạ cánh mạnh nhưng chưa nổ chỉ tạo một ít bụi và tia lửa. Bấm **P** để tạm dừng hiệu ứng, **R** để chơi lại và xóa các hạt. Có thể chỉnh trong mục `explosion` của `js/config.js`.
 
-## 4. Nhiệm vụ (tự chuyển tiếp)
+## 4. Nhiệm vụ
 
-1. Bay lên qua độ cao 10 km.
-2. Vào quỹ đạo ổn định quanh Trái Đất (điểm gần nhất cao hơn khí quyển).
-3. Hạ cánh an toàn lên Mặt Trăng.
-4. Hạ cánh an toàn lên Sao Hỏa.
-5. Thưởng: quay về hạ cánh an toàn trên Trái Đất.
+Màn hình bắt đầu có **bảng chọn nhiệm vụ**. Mỗi thẻ ghi tên, mô tả, độ khó và số sao tốt nhất (lưu trong trình duyệt bằng localStorage; nếu trình duyệt chặn thì game vẫn chạy). Khi tạm dừng, hoàn thành hoặc thất bại, có nút **Chơi lại nhiệm vụ** và **Chọn nhiệm vụ khác**.
+
+| Nhiệm vụ | Cách chơi |
+|---|---|
+| 🚀 Chiến dịch | Chuỗi cũ: bay qua 10 km → vào quỹ đạo Trái Đất → hạ cánh Mặt Trăng → hạ cánh Sao Hỏa → quay về Trái Đất. |
+| 📈 Vượt 10 km | Phóng từ bệ và bay lên qua 10 km. |
+| 🛰 Vào quỹ đạo Trái Đất | Đưa Pe và độ cao lên trên 12 km. |
+| 🛬 Hạ cánh khẩn cấp – Trái Đất | Tàu đổ bộ đang rơi từ ~3.2 km với ít nhiên liệu. Hãm lại và đáp êm lên bãi đáp vạch vàng. Đáp êm ngoài bãi = thành công một phần (1 sao). |
+| 🛬 Hạ cánh khẩn cấp – Mặt Trăng | Như trên, không có khí quyển nên phải hãm bằng động cơ (suicide burn). |
+| 🛬 Hạ cánh khẩn cấp – Sao Hỏa | Như trên, khí quyển mỏng. |
+| 🎯 Tấn công mục tiêu cố định | Tên lửa tấn công trên bệ. Chọn góc nghiêng bằng A/D, bấm Z phóng, chỉnh ga bằng W/S hoặc cắt bằng X. Trúng boong-ke trong vòng 80 m là thắng. Vòng tròn đỏ trên đường dự đoán là điểm rơi dự đoán (chỉ tính trọng lực). |
+| 🚢 Tấn công mục tiêu di động | Tàu chiến chạy trên biển. Ngắm đón đầu; dấu ◇ vàng là vị trí gợi ý để đón đầu. |
+| ✈ Hạ máy bay địch | Máy bay bay ở độ cao ~1.5 km. Tên lửa nổ khi tới gần trong vòng 70 m. |
+| 🛡 Đánh chặn | Phóng tên lửa đánh chặn và lái về phía vật thể đạn đạo trước khi nó rơi trúng thành phố. Nổ gần trong vòng 120 m là thắng. |
+| ⭕ Quỹ đạo chính xác 30 km | Giữ Pe và Ap trong khoảng 27–33 km trong 5 giây. |
+| 🔗 Ghép nối trạm vũ trụ | Từ quỹ đạo 40 km, lại gần trạm dưới 150 m với vận tốc tương đối dưới 4 m/s. Tới quá nhanh (< 150 m, > 25 m/s) là va chạm. |
+| 🌙 Nhảy giữa hai bệ Mặt Trăng | Cất cánh từ bệ A, đáp êm xuống bệ B cách ~3 km. |
+| 📦 Đưa hàng lên quỹ đạo Mặt Trăng | Từ Trái Đất, vào quỹ đạo kín quanh Mặt Trăng với Pe > 3 km. |
+| 🌑 Hạ cánh từ quỹ đạo Mặt Trăng | Tàu đổ bộ trên quỹ đạo thấp quanh Mặt Trăng, hạ cánh an toàn trên mặt đất. |
+
+Sao: 3 sao khi làm tốt (đáp thật êm, sai số nhỏ, còn nhiều nhiên liệu), 2 sao khi hoàn thành, 1 sao khi thành công một phần.
+
+Điều khiển tên lửa tấn công giống tên lửa thường, chỉ khác là không tách tầng và xoay nhanh hơn.
+
+## 4b. Địa hình
+
+Bề mặt các thiên thể có địa hình thủ tục (cố định theo seed): núi, đồi, biển phẳng ở mực nước biển có sóng lấp lánh, đồng cỏ, rừng cây, sa mạc có xương rồng và đá, băng tuyết ở hai cực, cây thông phủ tuyết. Sao Hỏa có sa mạc đá đỏ, cồn cát, hố va chạm và mũ băng. Mặt Trăng màu xám có hố va chạm và biển bazan tối.
+
+- Độ cao trên HUD tính tới **mặt địa hình** ngay bên dưới.
+- Hạ cánh trên sườn dốc hơn `terrain.maxSlopeDeg` (mặc định 22°) thì tàu bị đổ và nổ. Bệ phóng và bãi đáp được làm phẳng.
+- Rơi xuống biển thì tóe nước và thất bại.
+- Ở xa, hành tinh được vẽ dạng hình tròn với các mảng màu theo quần xã. Khi zoom gần, địa hình được vẽ thành đa giác và có cây cối, đá, công trình.
+- Bầu trời xanh gần mặt đất và chuyển dần sang đen khi lên cao. Trái Đất có lớp mây. Có khói đuôi khi đốt động cơ trong khí quyển.
 
 ## 5. HUD
 
@@ -81,6 +109,9 @@ Tất cả thông số nằm trong `js/config.js`:
 | `prediction` | Số bước tối đa, độ dài bước và chu kỳ làm mới đường dự đoán quỹ đạo |
 | `explosion` | Số lượng, tốc độ, thời gian sống của hạt vụ nổ, trọng lực, lực cản, rung camera |
 | `camera` | Zoom ban đầu, zoom nhỏ nhất / lớn nhất |
+| `terrain` | Seed, số mẫu, mực biển, độ cao núi, vị trí mũ băng, độ dốc tối đa khi hạ cánh, mức zoom bắt đầu vẽ chi tiết |
+| `vehicles.lander`, `vehicles.missile`, `vehicles.interceptor` | Khối lượng, nhiên liệu, lực đẩy, tốc độ xoay của tàu đổ bộ và tên lửa tấn công / đánh chặn |
+| `js/missions.js` | Danh sách nhiệm vụ: vị trí bắt đầu, nhiên liệu, mục tiêu, điều kiện thắng/thua, tính sao |
 | `dt` | Bước vật lý cố định |
 
 ## 7. Cấu trúc file
@@ -92,10 +123,11 @@ rocket-sim/
 ├── README.md
 └── js/
     ├── config.js    thông số
+    ├── terrain.js   địa hình thủ tục, quần xã, độ dốc, bệ phẳng
     ├── planets.js   thiên thể, quỹ đạo, khí quyển
     ├── physics.js   trọng lực, thông số quỹ đạo
     ├── rocket.js    tên lửa, lực đẩy, tách tầng, va chạm, dự đoán quỹ đạo
-    ├── missions.js  nhiệm vụ
+    ├── missions.js  danh mục nhiệm vụ, điều kiện thắng/thua, lưu tiến trình
     ├── input.js     bàn phím, chuột
     ├── particles.js hạt vụ nổ và bụi khi hạ cánh mạnh
     ├── render.js    vẽ canvas, minimap, mũi tên chỉ thiên thể

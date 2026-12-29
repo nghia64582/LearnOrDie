@@ -41,7 +41,9 @@
   <!-- HUD phải: nhiệm vụ -->
   <div id="missions" class="panel">
     <div class="title">NHIỆM VỤ</div>
+    <div id="h-mission-name" class="mname"></div>
     <div id="h-mission" class="objective"></div>
+    <div id="h-missioninfo"></div>
     <ol id="h-missionlist"></ol>
     <button id="btn-help" class="small">Hướng dẫn (H)</button>
   </div>
@@ -69,19 +71,14 @@
     </table>
   </div>
 
-  <!-- Màn hình bắt đầu -->
+  <!-- Màn hình bắt đầu: chọn nhiệm vụ -->
   <div id="start" class="overlay">
-    <div class="box">
+    <div class="box wide">
       <h1>🚀 rocket-sim</h1>
-      <p>Mô phỏng tên lửa 2 tầng bay từ Trái Đất vào vũ trụ, lên quỹ đạo, tới Mặt Trăng và Sao Hỏa.</p>
-      <ul>
-        <li><b>Z</b> ga tối đa, <b>W/S</b> chỉnh ga, <b>X</b> tắt máy</li>
-        <li><b>A/D</b> xoay tên lửa, <b>Space</b> tách tầng</li>
-        <li><b>, / .</b> tua thời gian, <b>M</b> bản đồ, con lăn để zoom</li>
-        <li><b>P</b> tạm dừng, <b>R</b> chơi lại, <b>H</b> hướng dẫn</li>
-      </ul>
-      <p class="hint">Đường nét đứt màu xanh là quỹ đạo dự đoán. Hạ cánh chậm (&lt; 10 m/s) và đứng thẳng để an toàn.</p>
-      <button id="btn-start">Bắt đầu</button>
+      <p>Chọn nhiệm vụ. Tên lửa 2 tầng, tàu đổ bộ hoặc tên lửa tấn công bay giữa Trái Đất, Mặt Trăng và Sao Hỏa.</p>
+      <div id="mission-cards" class="cards"></div>
+      <p class="hint"><b>Z</b> ga tối đa · <b>W/S</b> chỉnh ga · <b>X</b> tắt máy · <b>A/D</b> xoay · <b>Space</b> tách tầng · <b>, / .</b> tua · <b>M</b> bản đồ · <b>P</b> tạm dừng · <b>R</b> chơi lại · <b>H</b> hướng dẫn</p>
+      <p class="hint">Đường nét đứt màu xanh là quỹ đạo dự đoán. Hạ cánh chậm (&lt; 10 m/s), đứng thẳng và trên mặt đất không quá dốc thì an toàn. Rơi xuống biển hoặc sườn dốc sẽ bị phá hủy.</p>
     </div>
   </div>
 
@@ -89,6 +86,8 @@
     <div class="box">
       <h1>⏸ Tạm dừng</h1>
       <button id="btn-resume">Tiếp tục (P)</button>
+      <button id="btn-pause-restart" class="secondary">Chơi lại nhiệm vụ (R)</button>
+      <button id="btn-pause-menu" class="secondary">Chọn nhiệm vụ khác</button>
     </div>
   </div>
 
@@ -96,11 +95,24 @@
     <div class="box">
       <h1>💥 Tên lửa đã nổ</h1>
       <p id="crash-reason"></p>
-      <button id="btn-restart">Chơi lại (R)</button>
+      <div id="crash-stars" class="stars"></div>
+      <button id="btn-restart">Chơi lại nhiệm vụ (R)</button>
+      <button id="btn-crash-menu" class="secondary">Chọn nhiệm vụ khác</button>
+    </div>
+  </div>
+
+  <div id="result" class="overlay hidden">
+    <div class="box">
+      <h1 id="result-title">🎉 Hoàn thành</h1>
+      <p id="result-text"></p>
+      <div id="result-stars" class="stars"></div>
+      <button id="btn-result-restart">Chơi lại nhiệm vụ (R)</button>
+      <button id="btn-result-menu" class="secondary">Chọn nhiệm vụ khác</button>
     </div>
   </div>
 
   <script src="js/config.js"></script>
+  <script src="js/terrain.js"></script>
   <script src="js/planets.js"></script>
   <script src="js/physics.js"></script>
   <script src="js/rocket.js"></script>

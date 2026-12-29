@@ -12,6 +12,10 @@
     bodies: null,
     rocket: null,
     missions: null,
+    mission: null,
+    missionId: 'campaign',
+    resultDelay: 0,
+    trailAcc: 0,
     simTime: 0,
     warpIndex: 0,
     warp: 1,
@@ -45,11 +49,15 @@
     if (dt > 0) RS.Particles.update(game, dt);
   }
 
-  function reset() {
+  function reset(missionId) {
+    if (missionId) game.missionId = missionId;
+    const def = RS.Missions.byId(game.missionId);
     game.bodies = RS.Planets.create();
     RS.Planets.update(game.bodies, 0);
-    game.rocket = RS.Rocket.create(game.bodies);
-    game.missions = RS.Missions.create();
+    game.rocket = RS.Rocket.create(game.bodies, def.vehicle);
+    game.mission = RS.Missions.create(game, def.id);
+    game.missions = game.mission;
+    game.resultDelay = 0;
     game.simTime = 0;
     game.warpIndex = 0;
     game.warp = 1;
@@ -67,30 +75,58 @@
     game.warpLimited = false;
     RS.Particles.clear();
     hide('crash');
+    hide('result');
     hide('landed');
+    // camera nhìn gần mặt đất cho nhiệm vụ tên lửa / hạ cánh
+    if (def.vehicle !== 'rocket') game.cam.zoom = game.cam.targetZoom = def.missile ? 0.35 : 0.5;
+    if (def.id === 'rendezvous' || def.id === 'moon-land') game.cam.zoom = game.cam.targetZoom = 0.08;
+  }
+
+  function buildMenu() {
+    const box = document.getElementById('mission-cards');
+    const prog = RS.Missions.progress || {};
+    box.innerHTML = RS.Missions.list.map((d) => {
+      const pr = prog[d.id] || {};
+      const stars = '★★★'.slice(0, pr.stars || 0) + '☆☆☆'.slice(0, 3 - (pr.stars || 0));
+      const dl = d.difficulty === 'Dễ' ? 1 : d.difficulty === 'Khó' ? 3 : 2;
+      return '<button class="card' + (d.campaign ? ' campaign' : '') + '" data-id="' + d.id + '">' +
+        '<div class="cname">' + d.icon + ' ' + d.name + (pr.done ? ' ✔' : pr.stars ? ' ◐' : '') + '</div>' +
+        '<div class="cdesc">' + d.desc + '</div>' +
+        '<div class="cmeta"><span class="diff-' + dl + '">' + d.difficulty + '</span><span class="stars">' + stars + '</span></div>' +
+        '</button>';
+    }).join('');
+    box.querySelectorAll('.card').forEach((el) => el.addEventListener('click', () => startMission(el.dataset.id)));
+  }
+
+  function startMission(id) {
+    reset(id);
+    game.state = 'playing';
+    hide('start'); hide('pause'); hide('crash'); hide('result');
+  }
+
+  function toMenu() {
+    game.state = 'menu';
+    hide('pause'); hide('crash'); hide('result');
+    buildMenu();
+    show('start');
   }
 
   const show = (id) => document.getElementById(id).classList.remove('hidden');
   const hide = (id) => document.getElementById(id).classList.add('hidden');
 
   function start() {
-    if (game.state === 'menu') {
-      game.state = 'playing';
-      hide('start');
-    } else if (game.state === 'crashed') {
-      reset();
-      game.state = 'playing';
-    }
+    if (game.state === 'menu') startMission(game.missionId || 'campaign');
+    else if (game.state === 'crashed' || game.state === 'success') { reset(); game.state = 'playing'; hide('crash'); hide('result'); }
   }
 
   function restart() {
     reset();
     if (game.state !== 'menu') { game.state = 'playing'; hide('start'); }
-    hide('pause');
+    hide('pause'); hide('result');
   }
 
   function togglePause() {
-    if (game.state === 'playing' || game.state === 'crashed') {
+    if (game.state === 'playing' || game.state === 'crashed' || game.state === 'success') {
       pausedFrom = game.state;
       game.state = 'paused';
       hide('crash');
@@ -99,6 +135,7 @@
       game.state = pausedFrom;
       hide('pause');
       if (game.state === 'crashed' && game.crashDelay <= 0) show('crash');
+      if (game.state === 'success' && game.resultDelay <= 0) show('result');
     }
   }
 
@@ -126,12 +163,31 @@
     const rk = game.rocket;
     for (const ev of rk.events) {
       if (ev.type === 'crash') {
-        game.state = 'crashed';
         flushParticles();
         RS.Particles.explode(game, ev);
+        if (game.mission && game.mission.status === 'success') {
+          // tên lửa đã hoàn thành nhiệm vụ (nổ gần mục tiêu trên không)
+          const b = RS.Planets.dominant(game.bodies, rk.x, rk.y);
+          crashAnchor = { body: b, x: rk.x - b.x, y: rk.y - b.y };
+          continue;
+        }
+        const mres = RS.Missions.onCrash(game, ev);
+        if (mres && mres.hitTarget) {
+          const tp = RS.Missions.targetPos(game, mres.hitTarget);
+          RS.Particles.burstAt(game, tp.b, tp.x, tp.y, 160);
+        }
+        if (mres && !mres.fail) {
+          const b = RS.Planets.byId(game.bodies, (ev.impact && ev.impact.body) || 'earth');
+          crashAnchor = { body: b, x: rk.x - b.x, y: rk.y - b.y };
+          showResult(mres); continue;
+        }
+        game.state = 'crashed';
+        if (mres) ev.text = mres.text;
         const b = RS.Planets.byId(game.bodies, RS.Particles.lastBurst.body);
         crashAnchor = { body: b, x: rk.x - b.x, y: rk.y - b.y };
         document.getElementById('crash-reason').textContent = ev.text;
+        document.getElementById('crash-stars').textContent = '';
+        document.querySelector('#crash h1').textContent = game.rocket.def && game.rocket.def.type === 'missile' ? '💥 Tên lửa đã nổ' : '💥 Tàu đã bị phá hủy';
         game.crashDelay = C.explosion.overlayDelay;
         if (game.crashDelay <= 0) show('crash');
         else hide('crash');
@@ -140,7 +196,15 @@
           flushParticles();
           RS.Particles.hardLanding(game, ev);
         }
-        const done = RS.Missions.onLand(game.missions, ev);
+        const m = game.mission;
+        let done = null;
+        if (m && m.def.campaign) {
+          done = RS.Missions.campaignLand(m.campaign, ev);
+          if (m.campaign.index >= C.missions.length) showResult(RS.Missions.finish(game, m, { success: true, stars: 3, text: 'Hoàn thành chiến dịch!' }));
+        } else {
+          const r = RS.Missions.onLand(game, ev);
+          if (r) { if (r.fail) { /* hạ cánh nhầm: coi như chưa xong, chỉ báo */ toast(r.text, 'warn'); } else showResult(r); }
+        }
         if (done) toast('✔ Hoàn thành: ' + done.text, 'ok');
         else toast(ev.text, ev.safe ? 'ok' : 'warn');
         const lm = document.getElementById('landed');
@@ -183,7 +247,7 @@
     const rk = game.rocket;
     while (A.length) {
       const a = A.shift();
-      if (a === 'start') { if (game.state === 'menu' || game.state === 'crashed') start(); else if (game.state === 'paused') togglePause(); }
+      if (a === 'start') { if (game.state === 'crashed' || game.state === 'success') start(); else if (game.state === 'paused') togglePause(); }
       else if (a === 'restart') restart();
       else if (a === 'pause') togglePause();
       else if (a === 'help') document.getElementById('help').classList.toggle('hidden');
@@ -223,8 +287,47 @@
     particleDt += dt;
     RS.Rocket.step(rk, game.bodies, dt, snapshot);
     if (rk.events.length) handleEvents();
-    const done = RS.Missions.update(game.missions, rk, game.bodies);
-    if (done) toast('✔ Hoàn thành: ' + done.text, 'ok');
+    const m = game.mission;
+    if (m && m.def.campaign) m.lastCampaign = null;
+    const res = RS.Missions.update(game, dt);
+    if (m && m.def.campaign && m.lastCampaign) { toast('✔ Hoàn thành: ' + m.lastCampaign.text, 'ok'); m.lastCampaign = null; }
+    if (res) {
+      if (res.fail) {
+        if (!rk.crashed) { rk.crashed = true; rk.throttle = 0; }
+        game.state = 'crashed';
+        document.getElementById('crash-reason').textContent = res.text;
+        document.getElementById('crash-stars').textContent = '';
+        game.crashDelay = 0.6;
+      } else showResult(res);
+    }
+    emitTrail(dt);
+  }
+
+  function emitTrail(dt) {
+    const rk = game.rocket;
+    const st = rk.stages[rk.stageIndex];
+    if (rk.crashed || rk.landed || !st || rk.throttle <= 0 || st.fuel <= 0) return;
+    const b = RS.Planets.dominant(game.bodies, rk.x, rk.y);
+    if (!b.atmosphere) return;
+    if (RS.Terrain.altitude(b, rk.x, rk.y) > b.atmosphere.height) return;
+    game.trailAcc += dt * 30 * rk.throttle;
+    const ext = (rk.def.length / 2) + 1;
+    while (game.trailAcc >= 1) {
+      game.trailAcc -= 1;
+      RS.Particles.trail(game, rk.x - Math.cos(rk.angle) * ext, rk.y - Math.sin(rk.angle) * ext, b, -Math.cos(rk.angle), -Math.sin(rk.angle));
+    }
+  }
+
+  function starStr(n) { return '★★★'.slice(0, n || 0) + '☆☆☆'.slice(0, 3 - (n || 0)); }
+
+  function showResult(res) {
+    if (!res) return;
+    game.state = 'success';
+    document.getElementById('result-title').textContent = res.partial ? '◐ Thành công một phần' : '🎉 Hoàn thành nhiệm vụ';
+    document.getElementById('result-text').textContent = res.text || '';
+    document.getElementById('result-stars').textContent = starStr(res.stars);
+    game.resultDelay = res.airburst || (game.rocket.crashed) ? 1.2 : 0.3;
+    hide('result');
   }
 
   let last = performance.now();
@@ -310,7 +413,7 @@
     }
 
     // Vụ nổ tiếp tục diễn ra sau khi tên lửa bị phá hủy; thiên thể vẫn di chuyển.
-    if (!wasPlaying && game.state === 'crashed') {
+    if (!wasPlaying && (game.state === 'crashed' || game.state === 'success')) {
       if (game.crashWarpControl) {
         game.warp = C.warpLevels[game.warpIndex];
         game.warpLimited = false;
@@ -333,6 +436,10 @@
     }
     flushParticles();
 
+    if (game.state === 'success' && game.resultDelay > 0) {
+      game.resultDelay -= real;
+      if (game.resultDelay <= 0) { game.resultDelay = 0; show('result'); }
+    }
     if (game.state === 'crashed' && game.crashDelay > 0) {
       game.crashDelay -= real;
       if (game.crashDelay <= 0) {
@@ -350,6 +457,7 @@
     cam.y += (rk.y - cam.y) * k;
 
     updatePrediction(performance.now());
+    updateLeadHint();
 
     RS.Render.draw(ctx, game, window.innerWidth, window.innerHeight);
     RS.HUD.update(game);
@@ -365,12 +473,41 @@
     requestAnimationFrame(frame);
   }
 
+  function updateLeadHint() {
+    const m = game.mission;
+    if (!m) return;
+    m.leadHint = null;
+    if (!m.def.lead || game.rocket.landed || game.rocket.crashed) return;
+    const rk = game.rocket;
+    let obj = null, vel = null;
+    if (m.incoming && m.incoming.alive) { obj = m.incoming; vel = { vx: m.incoming.vx, vy: m.incoming.vy }; }
+    else if (m.targets && m.targets[0] && m.targets[0].alive) {
+      const tg = m.targets[0];
+      obj = RS.Missions.targetPos(game, tg);
+      const b = tg && RS.Planets.byId(game.bodies, tg.body);
+      const sp = (tg.dir || 1) * (tg.speed || 0);
+      vel = { vx: b.vx - Math.sin(tg.theta) * sp, vy: b.vy + Math.cos(tg.theta) * sp };
+    }
+    if (!obj) return;
+    const d = Math.hypot(obj.x - rk.x, obj.y - rk.y);
+    const v = Math.max(80, Math.hypot(rk.vx, rk.vy));
+    const t = d / v;
+    m.leadHint = { x: obj.x + vel.vx * t, y: obj.y + vel.vy * t };
+  }
+
   RS.HUD.init();
   RS.Input.init(canvas, game);
   reset();
-  document.getElementById('btn-start').addEventListener('click', start);
+  buildMenu();
   document.getElementById('btn-restart').addEventListener('click', restart);
   document.getElementById('btn-resume').addEventListener('click', togglePause);
+  document.getElementById('btn-pause-restart').addEventListener('click', restart);
+  document.getElementById('btn-pause-menu').addEventListener('click', toMenu);
+  document.getElementById('btn-crash-menu').addEventListener('click', toMenu);
+  document.getElementById('btn-result-restart').addEventListener('click', restart);
+  document.getElementById('btn-result-menu').addEventListener('click', toMenu);
+  game.startMission = startMission;
+  game.toMenu = toMenu;
   document.getElementById('btn-help').addEventListener('click', () => document.getElementById('help').classList.toggle('hidden'));
   requestAnimationFrame(frame);
 })();
