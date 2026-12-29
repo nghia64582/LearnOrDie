@@ -32,6 +32,7 @@ python -m http.server 8000
 | Con lăn chuột / **+** **−** | Phóng to / thu nhỏ |
 | **,** / **.** | Giảm / tăng tua thời gian (1x, 2x, 5x, 10x, 50x, 100x, 1000x) |
 | **M** | Bật/tắt chế độ bản đồ (nhìn toàn hệ) |
+| **G** | Ẩn/hiện thước tỉ lệ trên hai trục Ox (ngang) và Oy (dọc), mặc định bật |
 | **P** | Tạm dừng |
 | **R** | Chơi lại |
 | **H** | Ẩn/hiện bảng hướng dẫn |
@@ -86,12 +87,14 @@ Bề mặt các thiên thể có địa hình thủ tục (cố định theo see
 - Độ cao trên HUD tính tới **mặt địa hình** ngay bên dưới.
 - Hạ cánh trên sườn dốc hơn `terrain.maxSlopeDeg` (mặc định 22°) thì tàu bị đổ và nổ. Bệ phóng và bãi đáp được làm phẳng.
 - Rơi xuống biển thì tóe nước và thất bại.
-- Ở xa, hành tinh được vẽ dạng hình tròn với các mảng màu theo quần xã. Khi zoom gần, địa hình được vẽ thành đa giác và có cây cối, đá, công trình.
+- Hành tinh được vẽ liền mạch ở mọi mức zoom: phần lõi đồng màu và các quần xã sinh vật nằm thành một vành dọc bề mặt. Khi zoom gần, địa hình hiển thị đầy đủ cùng cây cối, đá, công trình.
 - Bầu trời xanh gần mặt đất và chuyển dần sang đen khi lên cao. Trái Đất có lớp mây. Có khói đuôi khi đốt động cơ trong khí quyển.
 
 ## 5. HUD
 
 Tốc độ (so với thiên thể chi phối), vận tốc dọc / ngang, độ cao, vị trí (x, y), thiên thể chi phối, hướng mũi (0° = thẳng lên), ga, nhiên liệu tầng hiện tại và tổng, cấu trúc, tầng hiện tại, khối lượng, TWR, lực G, nhiệt, điểm gần nhất (Pe) / điểm xa nhất (Ap) so với bề mặt thiên thể chi phối, mức tua, thời gian mô phỏng, nhiệm vụ hiện tại và các cảnh báo.
+
+Thước tỉ lệ mặc định hiển thị ở mép dưới (Ox) và mép trái (Oy). Mỗi vạch chính cách nhau 1, 2 hoặc 5 × 10ⁿ mét, tự đổi đơn vị giữa m và km theo mức zoom, và có các vạch phụ chia nhỏ. Khoảng cách được tính từ điểm 0 của mỗi thước. Nhãn **Màn hình** cho biết chiều rộng và chiều cao của toàn bộ vùng nhìn thấy. Bấm **G** để ẩn hoặc hiện thước.
 
 ## 6. Chỉnh thông số
 

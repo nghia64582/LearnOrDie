@@ -23,6 +23,9 @@
           case 'KeyP': A.push('pause'); break;
           case 'KeyR': A.push('restart'); break;
           case 'KeyM': A.push('map'); break;
+          case 'KeyG':
+            if (!e.ctrlKey && !e.metaKey && !e.altKey) A.push('rulers');
+            break;
           case 'KeyH': A.push('help'); break;
           case 'Equal': case 'NumpadAdd': A.push('zoomIn'); break;
           case 'Minus': case 'NumpadSubtract': A.push('zoomOut'); break;

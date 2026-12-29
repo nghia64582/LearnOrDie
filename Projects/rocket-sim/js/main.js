@@ -250,6 +250,7 @@
       if (a === 'start') { if (game.state === 'crashed' || game.state === 'success') start(); else if (game.state === 'paused') togglePause(); }
       else if (a === 'restart') restart();
       else if (a === 'pause') togglePause();
+      else if (a === 'rulers') RS.Render.toggleRulers();
       else if (a === 'help') document.getElementById('help').classList.toggle('hidden');
       else if (a === 'map') {
         game.mapMode = !game.mapMode;

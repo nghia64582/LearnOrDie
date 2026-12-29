@@ -1079,6 +1079,172 @@
     }
   }
 
+  // ---------- thước tỉ lệ trên màn hình ----------
+  let showRulers = true;
+  let rulerObstacles = null;
+
+  function cleanNumber(v) { return Number(v.toPrecision(12)); }
+
+  function formatDistance(m, rounded) {
+    if (m === 0) return '0';
+    let km = m >= 1000;
+    let v = km ? m / 1000 : m;
+    if (rounded) {
+      v = Number(v.toPrecision(3));
+      if (!km && v >= 1000) { km = true; v /= 1000; }
+    }
+    return String(cleanNumber(v)) + (km ? ' km' : ' m');
+  }
+
+  function rulerScale(z) {
+    // Bước 1, 2, 5 × 10^n mét nhỏ nhất có độ dài từ 60 px (không quá 150 px).
+    const target = 60 / z;
+    const base = Math.pow(10, Math.floor(Math.log10(target)));
+    let step = cleanNumber(base * 10);
+    for (const m of [1, 2, 5, 10]) {
+      const candidate = cleanNumber(m * base);
+      if (candidate * z >= 60 - 1e-9) { step = candidate; break; }
+    }
+    // Chia 10 để mỗi vạch phụ cũng là 1, 2 hoặc 5 × 10^n mét.
+    return { step, spacing: step * z, divisions: 10 };
+  }
+
+  function drawRulers(ctx, game, w, h) {
+    if (!showRulers || game.state === 'menu') return;
+    const z = game.cam.zoom;
+    if (!(z > 0) || w < 320 || h < 200) return;
+    const { step, spacing, divisions } = rulerScale(z);
+
+    if (!rulerObstacles) {
+      rulerObstacles = ['hud', 'missions'].map((id) => document.getElementById(id)).filter(Boolean);
+    }
+    const panels = [];
+    for (const el of rulerObstacles) {
+      const r = el.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) panels.push(r);
+    }
+
+    const hHeight = 38;
+    const hBottom = h - 10;
+    const hTop = hBottom - hHeight;
+    const right = w - 170 - 12 - 12; // bên trái bản đồ nhỏ
+    const vWidth = 80;
+    const vBottom = hTop - 4;
+
+    // Ưu tiên thước dọc sát mép trái, dưới HUD.
+    // Màn hình thấp thì chuyển thước sang bên phải HUD.
+    function verticalRange(x) {
+      let top = 10, bottom = vBottom;
+      for (const p of panels) {
+        if (p.right + 6 > x && p.left - 6 < x + vWidth && p.bottom + 6 > top && p.top - 6 < bottom) {
+          top = Math.max(top, p.bottom + 8);
+        }
+      }
+      return [top, bottom];
+    }
+    let left = 10;
+    let vr = verticalRange(left);
+    if (vr[1] - vr[0] < 200) {
+      for (const p of panels) {
+        if (p.left >= w / 2) continue;
+        const x = Math.ceil(p.right + 8);
+        const candidate = verticalRange(x);
+        if (x + vWidth < right && candidate[1] - candidate[0] > vr[1] - vr[0]) {
+          left = x;
+          vr = candidate;
+        }
+      }
+    }
+
+    let hLeft = left, hRight = right;
+    for (const p of panels) {
+      if (p.bottom + 4 > hTop && p.top - 4 < hBottom) {
+        if (p.left >= w / 2) hRight = Math.min(hRight, p.left - 8);
+        else hLeft = Math.max(hLeft, Math.ceil(p.right + 8));
+      }
+    }
+
+    ctx.save();
+    ctx.globalAlpha = 1;
+    ctx.lineWidth = 1;
+    ctx.shadowBlur = 0;
+    const font = '11px "Segoe UI", Roboto, Arial, sans-serif';
+    ctx.font = font;
+
+    function background(x, y, width, height) {
+      ctx.fillStyle = 'rgba(8,12,28,0.72)';
+      ctx.fillRect(x, y, width, height);
+    }
+    function axis(horizontal, x0, y0, length) {
+      const dx = horizontal ? 1 : 0, dy = horizontal ? 0 : -1;
+      const nx = horizontal ? 0 : 1, ny = horizontal ? 1 : 0;
+      function tick(d, size) {
+        const x = x0 + dx * d, y = y0 + dy * d;
+        ctx.moveTo(x, y);
+        ctx.lineTo(x + nx * size, y + ny * size);
+      }
+      ctx.beginPath();
+      ctx.strokeStyle = 'rgba(235,240,255,0.55)';
+      const minorCount = Math.floor(length / (spacing / divisions) + 1e-9);
+      for (let i = 1; i <= minorCount; i++) {
+        if (i % divisions !== 0) tick(i * spacing / divisions, i % 5 === 0 ? 5 : 3);
+      }
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.strokeStyle = 'rgba(245,248,255,0.95)';
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(x0 + dx * length, y0 + dy * length);
+      const majorCount = Math.floor(length / spacing + 1e-9);
+      for (let i = 0; i <= majorCount; i++) tick(i * spacing, 10);
+      ctx.stroke();
+
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = horizontal ? 'center' : 'left';
+      ctx.textBaseline = horizontal ? 'top' : 'middle';
+      for (let i = 0; i <= majorCount; i++) {
+        const d = i * spacing;
+        const label = formatDistance(cleanNumber(i * step), false);
+        ctx.fillText(label, x0 + dx * d + (horizontal ? 0 : 15), y0 + dy * d + (horizontal ? 13 : 0));
+      }
+    }
+
+    if (hRight - hLeft >= 120) {
+      background(hLeft, hTop, hRight - hLeft, hHeight);
+      const x0 = hLeft + 14;
+      const length = hRight - 44 - x0;
+      axis(true, x0, hTop + 7, length);
+      ctx.fillStyle = '#8fb8ff';
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('Ox →', hRight - 6, hTop + hHeight / 2);
+
+      let info = 'Màn hình: ' + formatDistance(w / z, true) + ' × ' + formatDistance(h / z, true) + '   (G: ẩn thước)';
+      ctx.font = '12px "Segoe UI", Roboto, Arial, sans-serif';
+      if (ctx.measureText(info).width + 16 > hRight - 10) info = formatDistance(w / z, true) + ' × ' + formatDistance(h / z, true);
+      const infoW = Math.ceil(ctx.measureText(info).width) + 16;
+      const infoX = Math.max(10, hRight - infoW);
+      const infoY = hTop - 26;
+      background(infoX, infoY, infoW, 22);
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(info, infoX + 8, infoY + 11);
+      ctx.font = font;
+    }
+
+    if (vr[1] - vr[0] >= 100) {
+      background(left, vr[0], vWidth, vr[1] - vr[0]);
+      const y0 = vr[1] - 12;
+      axis(false, left + 8, y0, y0 - (vr[0] + 24));
+      ctx.fillStyle = '#8fb8ff';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.fillText('Oy ↑', left + 8, vr[0] + 4);
+    }
+    ctx.restore();
+  }
+
   const shakeOffset = { x: 0, y: 0 };
 
   RS.Render = {
@@ -1098,6 +1264,11 @@
       RS.Particles.draw(ctx, game, cam, w, h);
       drawOffscreenArrows(ctx, game.bodies, cam, w, h);
       drawMinimap(ctx, game, w, h);
+      drawRulers(ctx, game, w, h);
+    },
+    toggleRulers() {
+      showRulers = !showRulers;
+      return showRulers;
     },
   };
 })();
