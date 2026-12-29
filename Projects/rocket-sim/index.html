@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>rocket-sim – Mô phỏng tên lửa bay vào vũ trụ</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <canvas id="game"></canvas>
+
+  <!-- HUD trái: thông số bay -->
+  <div id="hud" class="panel">
+    <div class="title">THÔNG SỐ BAY</div>
+    <div class="row"><span>Tốc độ</span><b id="h-speed">0</b></div>
+    <div class="row"><span>Vận tốc dọc</span><b id="h-vspeed">0</b></div>
+    <div class="row"><span>Vận tốc ngang</span><b id="h-hspeed">0</b></div>
+    <div class="row"><span>Độ cao</span><b id="h-alt">0</b></div>
+    <div class="row"><span>Vị trí</span><b id="h-pos">0</b></div>
+    <div class="row"><span>Thiên thể chi phối</span><b id="h-body">—</b></div>
+    <div class="row"><span>Hướng mũi</span><b id="h-heading">0°</b></div>
+    <div class="row"><span>Ga</span><b id="h-throttle">0%</b></div>
+    <div class="bar"><div id="h-throttlebar"></div></div>
+    <div class="row"><span>Nhiên liệu tầng</span><b id="h-fuel">0</b></div>
+    <div class="bar"><div id="h-fuelbar"></div></div>
+    <div class="row"><span>Nhiên liệu tổng</span><b id="h-fueltotal">0</b></div>
+    <div class="bar"><div id="h-fueltotalbar"></div></div>
+    <div class="row"><span>Cấu trúc</span><b id="h-structure">100%</b></div>
+    <div class="bar"><div id="h-structurebar"></div></div>
+    <div class="row"><span>Tầng hiện tại</span><b id="h-stage">—</b></div>
+    <div class="row"><span>Khối lượng</span><b id="h-mass">0</b></div>
+    <div class="row"><span>TWR</span><b id="h-twr">0</b></div>
+    <div class="row"><span>Lực G</span><b id="h-g">0</b></div>
+    <div class="row"><span>Nhiệt</span><b id="h-heat">0</b></div>
+    <div class="row"><span>Điểm gần nhất (Pe)</span><b id="h-peri">—</b></div>
+    <div class="row"><span>Điểm xa nhất (Ap)</span><b id="h-apo">—</b></div>
+    <div class="row"><span>Tua thời gian</span><b id="h-warp">1x</b></div>
+    <div class="row"><span>Thời gian</span><b id="h-time">0:00</b></div>
+  </div>
+
+  <!-- HUD phải: nhiệm vụ -->
+  <div id="missions" class="panel">
+    <div class="title">NHIỆM VỤ</div>
+    <div id="h-mission" class="objective"></div>
+    <ol id="h-missionlist"></ol>
+    <button id="btn-help" class="small">Hướng dẫn (H)</button>
+  </div>
+
+  <div id="h-warnings"></div>
+  <div id="toast" class="hidden"></div>
+  <div id="landed" class="banner hidden"><span id="landed-text"></span></div>
+
+  <!-- Bảng hướng dẫn -->
+  <div id="help" class="panel hidden">
+    <div class="title">ĐIỀU KHIỂN</div>
+    <table>
+      <tr><td>W / Shift</td><td>Tăng ga</td></tr>
+      <tr><td>S / Ctrl</td><td>Giảm ga</td></tr>
+      <tr><td>Z</td><td>Ga tối đa</td></tr>
+      <tr><td>X</td><td>Tắt động cơ</td></tr>
+      <tr><td>A / D</td><td>Xoay trái / phải</td></tr>
+      <tr><td>Space</td><td>Tách tầng</td></tr>
+      <tr><td>Con lăn / + −</td><td>Phóng to / thu nhỏ</td></tr>
+      <tr><td>, / .</td><td>Giảm / tăng tua thời gian</td></tr>
+      <tr><td>M</td><td>Bản đồ toàn hệ</td></tr>
+      <tr><td>P</td><td>Tạm dừng</td></tr>
+      <tr><td>R</td><td>Chơi lại</td></tr>
+      <tr><td>H</td><td>Ẩn/hiện bảng này</td></tr>
+    </table>
+  </div>
+
+  <!-- Màn hình bắt đầu -->
+  <div id="start" class="overlay">
+    <div class="box">
+      <h1>🚀 rocket-sim</h1>
+      <p>Mô phỏng tên lửa 2 tầng bay từ Trái Đất vào vũ trụ, lên quỹ đạo, tới Mặt Trăng và Sao Hỏa.</p>
+      <ul>
+        <li><b>Z</b> ga tối đa, <b>W/S</b> chỉnh ga, <b>X</b> tắt máy</li>
+        <li><b>A/D</b> xoay tên lửa, <b>Space</b> tách tầng</li>
+        <li><b>, / .</b> tua thời gian, <b>M</b> bản đồ, con lăn để zoom</li>
+        <li><b>P</b> tạm dừng, <b>R</b> chơi lại, <b>H</b> hướng dẫn</li>
+      </ul>
+      <p class="hint">Đường nét đứt màu xanh là quỹ đạo dự đoán. Hạ cánh chậm (&lt; 10 m/s) và đứng thẳng để an toàn.</p>
+      <button id="btn-start">Bắt đầu</button>
+    </div>
+  </div>
+
+  <div id="pause" class="overlay hidden">
+    <div class="box">
+      <h1>⏸ Tạm dừng</h1>
+      <button id="btn-resume">Tiếp tục (P)</button>
+    </div>
+  </div>
+
+  <div id="crash" class="overlay hidden">
+    <div class="box">
+      <h1>💥 Tên lửa đã nổ</h1>
+      <p id="crash-reason"></p>
+      <button id="btn-restart">Chơi lại (R)</button>
+    </div>
+  </div>
+
+  <script src="js/config.js"></script>
+  <script src="js/planets.js"></script>
+  <script src="js/physics.js"></script>
+  <script src="js/rocket.js"></script>
+  <script src="js/missions.js"></script>
+  <script src="js/input.js"></script>
+  <script src="js/render.js"></script>
+  <script src="js/hud.js"></script>
+  <script src="js/main.js"></script>
+</body>
+</html>

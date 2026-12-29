@@ -1,0 +1,255 @@
+// rocket-sim – vòng lặp chính, trạng thái game, camera, tua thời gian.
+(function () {
+  'use strict';
+  const RS = window.RS;
+  const C = RS.CONFIG;
+
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+
+  const game = (RS.game = {
+    state: 'menu', // menu | playing | paused | crashed
+    bodies: null,
+    rocket: null,
+    missions: null,
+    simTime: 0,
+    warpIndex: 0,
+    warp: 1,
+    warpLimited: false,
+    mapMode: false,
+    cam: { x: 0, y: 0, zoom: C.camera.startZoom, targetZoom: C.camera.startZoom },
+    prediction: null,
+    acc: 0,
+    toastTimer: 0,
+    landedMsgTimer: 0,
+  });
+
+  function resize() {
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.floor(window.innerWidth * dpr);
+    canvas.height = Math.floor(window.innerHeight * dpr);
+    canvas.style.width = window.innerWidth + 'px';
+    canvas.style.height = window.innerHeight + 'px';
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  function reset() {
+    game.bodies = RS.Planets.create();
+    RS.Planets.update(game.bodies, 0);
+    game.rocket = RS.Rocket.create(game.bodies);
+    game.missions = RS.Missions.create();
+    game.simTime = 0;
+    game.warpIndex = 0;
+    game.warp = 1;
+    game.mapMode = false;
+    game.acc = 0;
+    game.cam.x = game.rocket.x;
+    game.cam.y = game.rocket.y;
+    game.cam.zoom = game.cam.targetZoom = C.camera.startZoom;
+    game.prediction = null;
+    hide('crash');
+    hide('landed');
+  }
+
+  const show = (id) => document.getElementById(id).classList.remove('hidden');
+  const hide = (id) => document.getElementById(id).classList.add('hidden');
+
+  function start() {
+    if (game.state === 'menu') {
+      game.state = 'playing';
+      hide('start');
+    } else if (game.state === 'crashed') {
+      reset();
+      game.state = 'playing';
+    }
+  }
+
+  function restart() {
+    reset();
+    if (game.state !== 'menu') { game.state = 'playing'; hide('start'); }
+    hide('pause');
+  }
+
+  function togglePause() {
+    if (game.state === 'playing') { game.state = 'paused'; show('pause'); }
+    else if (game.state === 'paused') { game.state = 'playing'; hide('pause'); }
+  }
+
+  game.zoomBy = function (f) {
+    game.mapMode = false;
+    const cam = game.cam;
+    cam.targetZoom = Math.max(C.camera.minZoom, Math.min(C.camera.maxZoom, cam.targetZoom * f));
+  };
+
+  function mapZoom() {
+    let ext = 0;
+    for (const b of game.bodies) if (b.orbit) ext = Math.max(ext, b.orbit.radius);
+    const size = Math.min(window.innerWidth, window.innerHeight);
+    return (size * 0.45) / ext;
+  }
+
+  function toast(text, cls) {
+    const t = document.getElementById('toast');
+    t.textContent = text;
+    t.className = cls || '';
+    game.toastTimer = 4;
+  }
+
+  function handleEvents() {
+    const rk = game.rocket;
+    for (const ev of rk.events) {
+      if (ev.type === 'crash') {
+        game.state = 'crashed';
+        document.getElementById('crash-reason').textContent = ev.text;
+        show('crash');
+      } else if (ev.type === 'land') {
+        const done = RS.Missions.onLand(game.missions, ev);
+        if (done) toast('✔ Hoàn thành: ' + done.text, 'ok');
+        else toast(ev.text, ev.safe ? 'ok' : 'warn');
+        const lm = document.getElementById('landed');
+        document.getElementById('landed-text').textContent = ev.text;
+        if (ev.body !== 'earth' || game.missions.visitedMars) { show('landed'); game.landedMsgTimer = 5; }
+      } else {
+        toast(ev.text, 'warn');
+      }
+    }
+    rk.events.length = 0;
+  }
+
+  function inAtmosphereOrNearSurface() {
+    const rk = game.rocket;
+    if (rk.landed) return true;
+    for (const b of game.bodies) {
+      const alt = RS.Planets.altitude(b, rk.x, rk.y);
+      if (b.atmosphere && alt < b.atmosphere.height) return true;
+      if (alt < C.nearSurfaceAlt) return true;
+    }
+    return false;
+  }
+
+  function updateWarp() {
+    const rk = game.rocket;
+    let idx = game.warpIndex;
+    let limited = false;
+    if (inAtmosphereOrNearSurface() && C.warpLevels[idx] > 1) { idx = 0; limited = true; }
+    const st = rk.stages[rk.stageIndex];
+    const thrusting = st && rk.throttle > 0 && st.fuel > 0 && !rk.landed;
+    if (thrusting) {
+      while (C.warpLevels[idx] > C.maxWarpWhileThrusting) { idx--; limited = true; }
+    }
+    game.warp = C.warpLevels[idx];
+    game.warpLimited = limited;
+  }
+
+  function handleActions() {
+    const A = RS.Input.actions;
+    const rk = game.rocket;
+    while (A.length) {
+      const a = A.shift();
+      if (a === 'start') { if (game.state === 'menu' || game.state === 'crashed') start(); else if (game.state === 'paused') togglePause(); }
+      else if (a === 'restart') restart();
+      else if (a === 'pause') togglePause();
+      else if (a === 'help') document.getElementById('help').classList.toggle('hidden');
+      else if (a === 'map') {
+        game.mapMode = !game.mapMode;
+        if (game.mapMode) game.cam.targetZoom = mapZoom();
+        else game.cam.targetZoom = C.camera.startZoom * 0.3;
+      } else if (a === 'zoomIn') game.zoomBy(C.camera.zoomStep * 1.3);
+      else if (a === 'zoomOut') game.zoomBy(1 / (C.camera.zoomStep * 1.3));
+      else if (game.state !== 'playing') continue;
+      else if (a === 'stage') { if (RS.Rocket.stage(rk)) handleEvents(); }
+      else if (a === 'full') rk.throttle = 1;
+      else if (a === 'cut') rk.throttle = 0;
+      else if (a === 'warpUp') game.warpIndex = Math.min(C.warpLevels.length - 1, game.warpIndex + 1);
+      else if (a === 'warpDown') game.warpIndex = Math.max(0, game.warpIndex - 1);
+    }
+  }
+
+  const snapshot = [];
+  function stepPhysics(dt) {
+    const rk = game.rocket;
+    // lưu vị trí thiên thể ở đầu bước (cho Velocity Verlet / lực cản)
+    snapshot.length = 0;
+    for (const b of game.bodies) snapshot.push({ ...b });
+    game.simTime += dt;
+    RS.Planets.update(game.bodies, game.simTime);
+    RS.Rocket.step(rk, game.bodies, dt, snapshot);
+    if (rk.events.length) handleEvents();
+    const done = RS.Missions.update(game.missions, rk, game.bodies);
+    if (done) toast('✔ Hoàn thành: ' + done.text, 'ok');
+  }
+
+  let last = performance.now();
+  let predTimer = 0;
+  function frame(now) {
+    let real = (now - last) / 1000;
+    last = now;
+    if (!(real > 0)) real = 0;
+    real = Math.min(real, 0.1);
+
+    handleActions();
+    const rk = game.rocket;
+
+    if (game.state === 'playing') {
+      RS.Input.applyContinuous(rk, real);
+      updateWarp();
+      if (!rk.crashed) {
+        game.acc += real * game.warp;
+        let steps = 0;
+        while (game.acc >= C.dt && steps < C.maxStepsPerFrame) {
+          // kiểm tra lại giới hạn tua giữa chừng (ví dụ vừa vào khí quyển)
+          if (steps % 20 === 0) {
+            updateWarp();
+            if (game.warp === 1 && game.warpIndex > 0 && inAtmosphereOrNearSurface()) {
+              // bỏ phần thời gian tua còn dư khi bị ép về 1x
+              game.acc = Math.min(game.acc, C.dt * 2);
+            }
+          }
+          stepPhysics(C.dt);
+          game.acc -= C.dt;
+          steps++;
+          if (game.state !== 'playing') break;
+        }
+        if (steps >= C.maxStepsPerFrame) game.acc = 0;
+      }
+    }
+
+    // camera
+    const cam = game.cam;
+    if (game.mapMode) cam.targetZoom = mapZoom();
+    cam.zoom *= Math.pow(cam.targetZoom / cam.zoom, Math.min(1, real * 8));
+    const k = Math.min(1, C.camera.followLerp + real * 4);
+    cam.x += (rk.x - cam.x) * k;
+    cam.y += (rk.y - cam.y) * k;
+
+    predTimer -= real;
+    if (predTimer <= 0) {
+      game.prediction = RS.Rocket.predict(rk, game.bodies, game.simTime);
+      predTimer = 0.15;
+    }
+
+    RS.Render.draw(ctx, game, window.innerWidth, window.innerHeight);
+    RS.HUD.update(game);
+
+    if (game.toastTimer > 0) {
+      game.toastTimer -= real;
+      if (game.toastTimer <= 0) document.getElementById('toast').className = 'hidden';
+    }
+    if (game.landedMsgTimer > 0) {
+      game.landedMsgTimer -= real;
+      if (game.landedMsgTimer <= 0) hide('landed');
+    }
+    requestAnimationFrame(frame);
+  }
+
+  RS.HUD.init();
+  RS.Input.init(canvas, game);
+  reset();
+  document.getElementById('btn-start').addEventListener('click', start);
+  document.getElementById('btn-restart').addEventListener('click', restart);
+  document.getElementById('btn-resume').addEventListener('click', togglePause);
+  document.getElementById('btn-help').addEventListener('click', () => document.getElementById('help').classList.toggle('hidden'));
+  requestAnimationFrame(frame);
+})();
