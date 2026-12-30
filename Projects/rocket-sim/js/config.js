@@ -8,13 +8,11 @@
     G: 1.0,                 // Hằng số hấp dẫn (đã gộp vào khối lượng hành tinh: mu = G * mass)
     dt: 1 / 120,            // Bước vật lý cố định (s)
     maxStepsPerFrame: 1500, // Giới hạn số bước vật lý mỗi khung hình (tránh treo máy khi tua 1000x)
-    // Tốc độ thay đổi ga khi giữ W/S, tính theo thời gian thực, dùng cho mọi phương tiện.
-    throttleBands: [
-      { from: 0.00, to: 0.10, rate: 0.05 }, // 0–10%: 5%/s
-      { from: 0.10, to: 0.30, rate: 0.10 }, // 10–30%: 10%/s
-      { from: 0.30, to: 0.60, rate: 0.15 }, // 30–60%: 15%/s
-      { from: 0.60, to: 1.00, rate: 0.20 }, // 60–100%: 20%/s
-    ],
+    // Tốc độ thay đổi ga khi giữ W/S: |dT/dt| = a + b·T (T tính bằng %), theo thời gian thực.
+    throttleControl: {
+      minRate: 10,          // %/s khi ga ở 0%
+      fullTravelTime: 4.0,  // giây để đi hết 0% → 100% hoặc 100% → 0%
+    },
     warpLevels: [1, 2, 5, 10, 50, 100, 1000],
     maxWarpWhileThrusting: 2, // Khi đang đốt động cơ chỉ cho tua tối đa 2x
     nearSurfaceAlt: 3000,     // Dưới độ cao này (m, ngoài khí quyển) thì tự hạ về 1x

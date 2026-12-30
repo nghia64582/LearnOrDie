@@ -42,31 +42,35 @@
 
     down(...codes) { return codes.some((c) => RS.Input.keys.has(c)); },
 
-    // Chia thời gian tại các ranh giới để đổi mức ga liên tục.
+    // Tính hệ số b sao cho đi hết khoảng 0–100% trong đúng thời gian cấu hình.
+    throttleCurve: null,
+
     changeThrottle(value, dt, direction) {
-      const bands = RS.CONFIG.throttleBands;
-      let v = Math.max(0, Math.min(1, value));
-      let remaining = Math.max(0, dt);
-      while (remaining > 1e-12) {
-        if ((direction > 0 && v >= 1) || (direction < 0 && v <= 0)) break;
-        let band = null;
-        for (const b of bands) {
-          if (direction > 0 ? (v >= b.from && v < b.to) : (v > b.from && v <= b.to)) {
-            band = b; break;
+      const cfg = RS.CONFIG.throttleControl;
+      const a = cfg.minRate, total = cfg.fullTravelTime;
+      if (!RS.Input.throttleCurve || RS.Input.throttleCurve.a !== a || RS.Input.throttleCurve.total !== total) {
+        let lo = 0, hi = 1;
+        while ((a / hi) * Math.expm1(total * hi) < 100) hi *= 2;
+        if ((a * total) >= 100) hi = lo = 0;
+        else {
+          for (let i = 0; i < 80; i++) {
+            const mid = (lo + hi) / 2;
+            if ((a / mid) * Math.expm1(total * mid) < 100) lo = mid;
+            else hi = mid;
           }
         }
-        if (!band) break;
-        const boundary = direction > 0 ? band.to : band.from;
-        const needed = Math.abs(boundary - v) / band.rate;
-        if (remaining >= needed) {
-          v = boundary;
-          remaining -= needed;
-        } else {
-          v += direction * band.rate * remaining;
-          remaining = 0;
-        }
+        RS.Input.throttleCurve = { a, total, b: (lo + hi) / 2 };
       }
-      return Math.max(0, Math.min(1, v));
+      const b = RS.Input.throttleCurve.b;
+      const v = Math.max(0, Math.min(1, value));
+      const t = Math.max(0, dt);
+      const T = v * 100;
+      if (b < 1e-9) return Math.max(0, Math.min(1, (T + direction * a * t) / 100));
+      const k = a / b;
+      const next = (T + k) * Math.exp(direction * b * t) - k;
+      if (next >= 100 - 1e-9) return 1;
+      if (next <= 1e-9) return 0;
+      return next / 100;
     },
 
     // Điều khiển liên tục: gọi mỗi khung hình với dt thực, không phụ thuộc tua thời gian.

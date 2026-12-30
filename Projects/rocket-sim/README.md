@@ -37,16 +37,17 @@ python -m http.server 8000
 | **R** | Chơi lại |
 | **H** | Ẩn/hiện bảng hướng dẫn |
 
-Giữ **W** hoặc **S** để thay đổi ga với tốc độ phụ thuộc vào mức ga hiện tại, áp dụng cho mọi phương tiện:
+Giữ **W** hoặc **S** để thay đổi ga mượt theo mức ga hiện tại, áp dụng cho mọi phương tiện. Ga thay đổi chậm khi mức ga thấp để dễ chỉnh tinh, và nhanh dần khi mức ga cao. Đi từ **0% lên 100% mất 4 giây**; đi từ **100% về 0% cũng mất 4 giây**.
 
-| Mức ga hiện tại | Tốc độ thay đổi |
+| Mức ga hiện tại | Tốc độ tăng/giảm gần đúng |
 |---|---|
-| 0–10% | 5%/s |
-| 10–30% | 10%/s |
-| 30–60% | 15%/s |
-| 60–100% | 20%/s |
+| 0% | 10%/s |
+| 25% | 20%/s |
+| 50% | 30%/s |
+| 75% | 40%/s |
+| 100% | 50%/s |
 
-Ga chuyển liên tục giữa các mức và dùng thời gian thực, không phụ thuộc tốc độ tua thời gian. Thả phím để giữ nguyên mức ga; HUD hiển thị ga với tối đa 1 chữ số thập phân. Có thể chỉnh các mức này trong `throttleBands` của `js/config.js`.
+Tốc độ thay đổi là |dT/dt| = a + b·T, với T là mức ga tính bằng %, a = 10%/s và b ≈ 0.4/s. Điều khiển dùng thời gian thực, không phụ thuộc tốc độ tua thời gian. Thả phím để giữ nguyên mức ga; HUD hiển thị ga với tối đa 1 chữ số thập phân. Có thể chỉnh tốc độ ban đầu và thời gian đi hết khoảng ga trong `throttleControl` của `js/config.js`.
 
 Lưu ý về tua thời gian:
 - Trong khí quyển hoặc gần bề mặt, game tự hạ về **1x**.
