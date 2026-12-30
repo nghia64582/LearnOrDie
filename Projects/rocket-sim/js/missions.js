@@ -576,6 +576,9 @@
         inc.alive = false;
         inc.hitCity = true;
         inc.angle = Math.atan2(inc.y - e.y, inc.x - e.x);
+        const hit = T().surfacePoint(e, inc.angle);
+        inc.x = hit.x; inc.y = hit.y;
+        inc.vx = e.vx; inc.vy = e.vy;
       }
     }
   }

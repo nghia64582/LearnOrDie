@@ -104,7 +104,10 @@
         y = uy * origin + dy * jitter;
       }
       const rr = Math.hypot(x, y);
-      if (rr < b.radius) { x *= b.radius / (rr || 1); y *= b.radius / (rr || 1); }
+      if (rr > 1e-9) {
+        const ground = surfR(b, x / rr, y / rr);
+        if (rr < ground) { x *= ground / rr; y *= ground / rr; }
+      }
 
       let size;
       if (kind === 'smoke') size = rand(4, 8);
@@ -147,14 +150,18 @@
   function surfR(b, ux, uy) {
     return b.radius + (RS.Terrain ? RS.Terrain.surfaceHeight(b, Math.atan2(uy, ux)) : 0);
   }
-  function place(p, b, ux, uy) {
-    p.x = ux * b.radius;
-    p.y = uy * b.radius;
-  }
   function placeT(p, b, ux, uy) {
     const rr = surfR(b, ux, uy);
     p.x = ux * rr;
     p.y = uy * rr;
+  }
+
+  function keepAboveGround(p, b) {
+    const r = Math.hypot(p.x, p.y);
+    const ux = r > 1e-9 ? p.x / r : 0, uy = r > 1e-9 ? p.y / r : 1;
+    const ground = surfR(b, ux, uy);
+    if (p.state === 'settled' || p.state === 'sliding') placeT(p, b, ux, uy);
+    else if (r < ground) placeT(p, b, ux, uy);
   }
 
   function groundStep(p, b, dt) {
@@ -172,7 +179,7 @@
     vt -= Math.sign(vt) * decel;
     a += vt * dt / b.radius;
     const nx = Math.cos(a), ny = Math.sin(a);
-    place(p, b, nx, ny);
+    placeT(p, b, nx, ny);
     p.vx = -ny * vt;
     p.vy = nx * vt;
     p.spin *= Math.exp(-4 * dt);
@@ -189,8 +196,11 @@
       const b = RS.Planets.byId(bodies, p.bodyId);
       if (!b) continue;
       list[n++] = p;
-      if (p.state === 'settled') continue;
-      if (p.state === 'sliding') { groundStep(p, b, dt); continue; }
+      if (p.state === 'settled' || p.state === 'sliding') {
+        if (p.state === 'sliding') groundStep(p, b, dt);
+        keepAboveGround(p, b);
+        continue;
+      }
 
       let r = Math.hypot(p.x, p.y) || 1;
       let ux = p.x / r, uy = p.y / r;
@@ -308,7 +318,7 @@
       // Tính vùng bao ngoài để mảnh vỡ nằm trên mặt đất vẫn hiện đủ.
       let dx = 0, dy = 0;
       const r = Math.hypot(p.x, p.y) || 1;
-      const altPx = (r - b.radius) * cam.zoom;
+      const altPx = (r - surfR(b, p.x / r, p.y / r)) * cam.zoom;
       const half = px * 0.65;
       if (altPx < half) {
         dx = (p.x / r) * (half - altPx);

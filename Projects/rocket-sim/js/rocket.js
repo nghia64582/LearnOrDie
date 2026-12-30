@@ -83,8 +83,12 @@
       const b = rk.landedBody;
       const a = rk.landedAngle;
       const sr = RS.Terrain.surfaceRadius(b, a);
-      rk.x = b.x + Math.cos(a) * (sr + RS.Rocket.extent(rk, b));
-      rk.y = b.y + Math.sin(a) * (sr + RS.Rocket.extent(rk, b));
+      // Tính khoảng cách tiếp đất theo đúng góc đặt tàu trên thiên thể hiện tại.
+      rk.x = b.x + Math.cos(a) * sr;
+      rk.y = b.y + Math.sin(a) * sr;
+      const ext = RS.Rocket.extent(rk, b);
+      rk.x = b.x + Math.cos(a) * (sr + ext);
+      rk.y = b.y + Math.sin(a) * (sr + ext);
       rk.vx = b.vx; rk.vy = b.vy;
     },
 
@@ -268,6 +272,7 @@
 
     explode(rk, reason, impact) {
       rk.crashed = true;
+      rk.landed = false;
       rk.structure = 0;
       rk.throttle = 0;
       rk.events.push({ type: 'crash', text: reason, impact: impact || null });

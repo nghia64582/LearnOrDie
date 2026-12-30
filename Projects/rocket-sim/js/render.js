@@ -613,12 +613,14 @@
       ctx.strokeStyle = '#b8bcc6';
       ctx.lineWidth = Math.max(1, W * 0.08);
       for (const s of [-1, 1]) {
+        // Chân đáp kéo tới đúng mức tiếp đất dùng trong vật lý.
+        const foot = -(lenM / 2 + 1.2) * z;
         ctx.beginPath();
-        ctx.moveTo(-L * 0.1, s * W * 0.4); ctx.lineTo(-L * 0.42, s * W * 0.95); ctx.lineTo(-L * 0.5 - W * 0.1, s * W * 0.95);
+        ctx.moveTo(-L * 0.1, s * W * 0.4); ctx.lineTo(-L * 0.42, s * W * 0.95); ctx.lineTo(foot + W * 0.02, s * W * 0.95);
         ctx.moveTo(-L * 0.3, s * W * 0.45); ctx.lineTo(-L * 0.36, s * W * 0.8);
         ctx.stroke();
         ctx.fillStyle = '#555';
-        ctx.fillRect(-L * 0.52 - W * 0.1, s * W * 0.95 - W * 0.05, W * 0.35, W * 0.1);
+        ctx.fillRect(foot, s * W * 0.95 - W * 0.05, W * 0.35, W * 0.1);
       }
       // loa phụt
       ctx.fillStyle = '#3a3a40';

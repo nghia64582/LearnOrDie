@@ -301,7 +301,41 @@
         game.crashDelay = 0.6;
       } else showResult(res);
     }
+    // Xử lý ngay vụ nổ trên không do nhiệm vụ phát hiện trong bước này.
+    if (rk.events.length) handleEvents();
+    if (game.state === 'success' || game.state === 'crashed') anchorFinishedCraft();
     emitTrail(dt);
+  }
+
+  // Sau khi kết thúc nhiệm vụ, giữ tàu cố định so với thiên thể.
+  function anchorFinishedCraft() {
+    const rk = game.rocket;
+    if (!crashAnchor) {
+      const b = (rk.landed && rk.landedBody) || RS.Planets.dominant(game.bodies, rk.x, rk.y);
+      crashAnchor = { body: b, x: rk.x - b.x, y: rk.y - b.y };
+    }
+    holdFinishedCraft();
+  }
+
+  function holdFinishedCraft() {
+    const rk = game.rocket;
+    rk.throttle = 0;
+    if (rk.landed && !rk.crashed && rk.landedBody) {
+      RS.Rocket.placeOnSurface(rk);
+      return;
+    }
+    if (!crashAnchor) return;
+    const b = crashAnchor.body;
+    let x = crashAnchor.x, y = crashAnchor.y;
+    const a = Math.atan2(y, x);
+    const ground = RS.Terrain.surfaceRadius(b, a);
+    const d = Math.hypot(x, y);
+    if (d < ground) {
+      x = Math.cos(a) * ground; y = Math.sin(a) * ground;
+      crashAnchor.x = x; crashAnchor.y = y;
+    }
+    rk.x = b.x + x; rk.y = b.y + y;
+    rk.vx = b.vx; rk.vy = b.vy;
   }
 
   function emitTrail(dt) {
@@ -428,14 +462,17 @@
       RS.Planets.update(game.bodies, game.simTime);
       if (anchor) {
         const b = anchor.body;
-        rk.x = b.x + anchor.x;
-        rk.y = b.y + anchor.y;
         game.cam.x += b.x - bx;
         game.cam.y += b.y - by;
       }
+      anchorFinishedCraft();
       particleDt += dt;
     }
     flushParticles();
+    if (game.state !== 'paused' && rk && rk.landed && !rk.crashed && game.state === 'playing') {
+      // Giữ tàu đã hạ cánh trên địa hình cả trong các khung hình không chạy bước vật lý.
+      RS.Rocket.placeOnSurface(rk);
+    }
 
     if (game.state === 'success' && game.resultDelay > 0) {
       game.resultDelay -= real;
