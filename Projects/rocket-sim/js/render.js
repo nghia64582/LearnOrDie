@@ -280,12 +280,14 @@
     }
 
     drawDecorations(ctx, b, cam, w, h, angs, time);
+    if (RS.AltitudeCues) RS.AltitudeCues.drawGround(ctx, b, cam, w, h);
     drawPadsAndSites(ctx, b, cam, w, h);
   }
 
   // ---------- trang trí: cây, đá, xương rồng, nhà ----------
   function onScreen(X, Y, w, h, m) { return X > -m && X < w + m && Y > -m && Y < h + m; }
 
+  const decorationCache = new WeakMap();
   function drawDecorations(ctx, b, cam, w, h, angs, time) {
     const z = cam.zoom;
     if (z < 0.12 || angs.length < 2) return;
@@ -296,23 +298,47 @@
     const s0 = Math.floor((a0 * b.radius) / spacing), s1 = Math.ceil((a1 * b.radius) / spacing);
     if (s1 - s0 > 4000) return;
     const hash = RS.Terrain.hashInt;
+    let cache = decorationCache.get(b);
+    const mission = RS.game && RS.game.mission;
+    if (!cache || cache.terrain !== b.terrain || cache.mission !== mission ||
+        cache.flats !== b.terrain.flats.length || cache.pads !== b.terrain.pads.length) {
+      cache = { terrain: b.terrain, mission, flats: b.terrain.flats.length,
+        pads: b.terrain.pads.length, map: new Map() };
+      decorationCache.set(b, cache);
+    }
+    const bx = w / 2 + (b.x - cam.x) * z, by = h / 2 - (b.y - cam.y) * z;
+    const m0 = ctx.getTransform();
+    const cap0 = ctx.lineCap;
     let drawn = 0;
     for (let s = s0; s <= s1 && drawn < 1500; s++) {
-      const jitter = (hash(s, 11) - 0.5) * spacing * 0.8;
-      const arc = s * spacing + jitter;
-      const a = arc / b.radius;
-      const bio = RS.Terrain.biome(b, a);
-      const sea = RS.Terrain.isSea(b, a);
-      if (sea) continue;
-      if (RS.Terrain.onPad(b, a)) continue;
-      const r = RS.Terrain.surfaceRadius(b, a);
-      const X = w / 2 + ((b.x - cam.x) + Math.cos(a) * r) * z, Y = h / 2 - ((b.y - cam.y) + Math.sin(a) * r) * z;
+      let d = cache.map.get(s);
+      if (d === undefined) {
+        if (cache.map.size >= 16000) cache.map.clear();
+        const jitter = (hash(s, 11) - 0.5) * spacing * 0.8;
+        const a = (s * spacing + jitter) / b.radius;
+        d = null;
+        if (!RS.Terrain.isSea(b, a) && !RS.Terrain.onPad(b, a) &&
+            !(RS.AltitudeCues && RS.AltitudeCues.clearsDecoration(RS.game, b, a))) {
+          const r = RS.Terrain.surfaceRadius(b, a);
+          const co = Math.cos(a), si = Math.sin(a);
+          d = { co, si, x: co * r, y: si * r, bio: RS.Terrain.biome(b, a),
+            rnd: hash(s, 23), rnd2: hash(s, 37) };
+        }
+        cache.map.set(s, d);
+      }
+      if (!d) continue;
+      const X = bx + d.x * z, Y = by - d.y * z;
       if (!onScreen(X, Y, w, h, 80)) continue;
-      const rnd = hash(s, 23), rnd2 = hash(s, 37);
+      const bio = d.bio, rnd = d.rnd, rnd2 = d.rnd2;
+      if (b.id === 'earth' && bio === 1 && rnd >= 0.25 && (1 + rnd2 * 1.5) * z < 1) { drawn++; continue; }
       drawn++;
-      ctx.save();
-      ctx.translate(X, Y);
-      ctx.rotate(-a + Math.PI / 2); // trục y địa phương hướng lên trời, x dọc bề mặt
+      // trục y địa phương hướng lên trời, x dọc bề mặt
+      const ca = d.si, cb = d.co;
+      ctx.setTransform(
+        m0.a * ca + m0.c * cb, m0.b * ca + m0.d * cb,
+        -m0.a * cb + m0.c * ca, -m0.b * cb + m0.d * ca,
+        m0.a * X + m0.c * Y + m0.e, m0.b * X + m0.d * Y + m0.f
+      );
       if (b.id === 'earth') {
         if (bio === 2) tree(ctx, z, 9 + rnd * 9, rnd2, false);
         else if (bio === 1) {
@@ -334,8 +360,9 @@
       } else {
         if (rnd < 0.45) rock(ctx, z, 1.2 + rnd2 * 3.5, rnd2 < 0.5 ? '#6e6e72' : '#9a9a9e');
       }
-      ctx.restore();
     }
+    ctx.setTransform(m0.a, m0.b, m0.c, m0.d, m0.e, m0.f);
+    ctx.lineCap = cap0;
   }
 
   function tree(ctx, z, hgt, rnd, snowy) {
@@ -515,7 +542,7 @@
     } else {
       drawNear(ctx, b, cam, w, h, time);
     }
-    if (b.atmosphere) drawClouds(ctx, b, cam, w, h, time);
+    if (b.atmosphere && !RS.AltitudeCues) drawClouds(ctx, b, cam, w, h, time);
     const detailZoom = C.terrain.detailZoom || 0.06;
     const labelAlpha = smoothstep(20, 28, r) * (1 - smoothstep(detailZoom * 0.8, detailZoom, z));
     if (labelAlpha > 0) {
@@ -1225,11 +1252,14 @@
       if (cam.zoom > 0 && (sh.x || sh.y)) {
         cam = { x: cam.x - sh.x / cam.zoom, y: cam.y + sh.y / cam.zoom, zoom: cam.zoom, targetZoom: cam.targetZoom };
       }
+      if (RS.AltitudeCues) RS.AltitudeCues.begin();
       const sky = drawSky(ctx, game, w, h);
       drawStars(ctx, w, h, cam, sky);
       drawOrbits(ctx, game.bodies, cam, w, h);
       for (const b of game.bodies) drawBody(ctx, b, cam, w, h, game.simTime);
+      if (RS.AltitudeCues) RS.AltitudeCues.draw(ctx, game, cam, w, h);
       if (game.state !== 'menu' && !game.rocket.crashed) drawPrediction(ctx, game.prediction, game, cam, w, h);
+      if (RS.TargetPath) RS.TargetPath.draw(ctx, game, cam, w, h);
       drawTargets(ctx, game, cam, w, h);
       RS.Guidance.drawPaths(ctx, game, cam, w, h);
       drawRocket(ctx, game.rocket, cam, w, h);
@@ -1240,6 +1270,7 @@
       RS.Guidance.drawBodyArrows(ctx, L);
       drawMinimap(ctx, game, w, h);
       RS.Guidance.draw(ctx, game, cam, w, h, L);
+      if (RS.TargetPath) RS.TargetPath.drawMarkers(ctx, game, w, h, L);
       RS.TimeMarkers.draw(ctx, game.prediction, game, cam, w, h, L);
     },
     rulerRects,

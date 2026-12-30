@@ -157,6 +157,9 @@ Xếp loại: từ **8.5** điểm là **Xuất sắc** (3 sao), từ **6.5** l�
 - Bản đồ nhỏ và **bản đồ cục bộ** phía trên nó hiển thị mục tiêu bằng hình thoi ◆. Thu nhỏ màn hình xa thì có đường nét đứt mờ nối tàu với mục tiêu.
 - Ở các nhiệm vụ được phép hạ cánh bất cứ đâu, game chỉ dẫn tới một **vùng đáp gợi ý**; vẫn có thể hạ cánh an toàn ở nơi khác.
 
+- **Đường đi dự đoán của mục tiêu di chuyển**: trong các nhiệm vụ tấn công tàu chiến, máy bay và đánh chặn vật thể bay tới, đường **nét đứt màu hồng** cho biết mục tiêu sẽ đi đâu, trong cùng khoảng thời gian và cùng hệ quy chiếu (thiên thể chi phối) với quỹ đạo dự đoán của tên lửa. Đường dự đoán của tàu tính cả việc quay đầu khi gặp bờ; đường của vật thể đánh chặn dừng khi vật thể chạm bề mặt.
+- Các **mốc thời gian màu hồng** tính từ thời điểm hiện tại, tự chọn khoảng cách theo mức zoom. **Vòng tròn rỗng màu hồng** ghi thời gian và vị trí mục tiêu vào lúc tên lửa dự kiến chạm bề mặt, hoặc tại thời điểm tên lửa và mục tiêu bay đến gần nhau nhất. Hãy điều chỉnh để hai đường tiến lại gần nhau tại cùng một thời điểm. Đường này cũng hiện trên bản đồ cục bộ.
+
 ## 4b. Địa hình
 
 Bề mặt các thiên thể có địa hình thủ tục (cố định theo seed): núi, đồi, biển phẳng ở mực nước biển có sóng lấp lánh, đồng cỏ, rừng cây, sa mạc có xương rồng và đá, băng tuyết ở hai cực, cây thông phủ tuyết. Sao Hỏa có sa mạc đá đỏ, cồn cát, hố va chạm và mũ băng. Mặt Trăng màu xám có hố va chạm và biển bazan tối.
@@ -166,6 +169,22 @@ Bề mặt các thiên thể có địa hình thủ tục (cố định theo see
 - Rơi xuống biển thì tóe nước và thất bại.
 - Hành tinh được vẽ liền mạch ở mọi mức zoom: phần lõi đồng màu và các quần xã sinh vật nằm thành một vành dọc bề mặt. Khi zoom gần, địa hình hiển thị đầy đủ cùng cây cối, đá, công trình.
 - Bầu trời xanh gần mặt đất và chuyển dần sang đen khi lên cao. Trái Đất có lớp mây. Có khói đuôi khi đốt động cơ trong khí quyển.
+
+### Cảnh vật theo độ cao để cảm nhận tốc độ
+
+Trên Trái Đất (khí quyển cao 12 km):
+
+| Độ cao | Cảnh vật |
+| --- | --- |
+| 0–300 m | Nhà và cây lớn trên mặt đất, kết hợp với cây nhỏ sẵn có; thuyền buồm trên biển |
+| 100 m–1,5 km | Đàn chim nhỏ đập cánh và bay chậm |
+| 1–4 km | Đại bàng và hải âu lượn |
+| 3–10 km | Các tầng mây bán trong suốt trôi theo gió |
+| 8–10 km | Máy bay cánh bằng màu xám để lại vệt mây |
+
+Các cảnh vật nằm trong tọa độ thế giới, xuất hiện ổn định khi quay lại cùng một vị trí, chỉ được vẽ quanh camera và ẩn khi thu nhỏ quá xa. Chúng **chỉ để trang trí, không có va chạm**. Máy bay trang trí nhỏ và có màu xám, khác với máy bay mục tiêu của nhiệm vụ, và không xuất hiện trong phạm vi 2 km quanh máy bay đó.
+
+Sao Hỏa chỉ có một số mái vòm sinh sống trên mặt đất và mây bụi mỏng; độ cao của mây được thu nhỏ theo khí quyển 9 km (khoảng 2,25–7,5 km). Mặt Trăng không có khí quyển nên không có các lớp cảnh vật này.
 
 ## 5. HUD
 
@@ -214,6 +233,8 @@ rocket-sim/
     ├── missions.js  danh mục nhiệm vụ, điều kiện thắng/thua, lưu tiến trình
     ├── guidance.js  chỉ dẫn tới mục tiêu nhiệm vụ
     ├── timemarkers.js mốc thời gian trên quỹ đạo dự đoán
+    ├── altitude.js  cảnh vật theo độ cao để cảm nhận tốc độ
+    ├── targetpath.js đường đi dự đoán của mục tiêu di chuyển
     ├── input.js     bàn phím, chuột
     ├── throttle.js  cần gạt điều khiển ga
     ├── particles.js hạt vụ nổ và bụi khi hạ cánh mạnh

@@ -727,6 +727,7 @@
       }
       ctx.globalAlpha = 1;
     }
+    if (RS.TargetPath) RS.TargetPath.drawLocal(ctx, game, lr, px, py);
     const rx = px(rk.x), ry = py(rk.y);
     const t0 = list[0];
     ctx.strokeStyle = 'rgba(255,79,216,0.55)'; ctx.setLineDash([3, 3]);
