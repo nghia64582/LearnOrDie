@@ -117,7 +117,7 @@
       minBaseSpeed: 15,         // m/s tối thiểu cho vụ nổ ở tốc độ thấp (ví dụ nghiêng quá mức)
       maxBaseSpeed: 1200,       // m/s: giới hạn tốc độ cơ sở của hạt
       spread: [0.55, 1.45],     // độ ngẫu nhiên của tốc độ hạt
-      kindSpeed: { fire: 0.65, spark: 1.15, smoke: 0.3, debris: 0.85 },
+      kindSpeed: { fire: 0.65, spark: 1.15, smoke: 0.3, debris: 0.85, splash: 0.6, drop: 0.9, foam: 0.4 },
       surfaceSkimFraction: 0.18, // tỉ lệ hạt bắn vào mặt đất rồi nảy / trượt theo bề mặt
       lifetime: {               // giây: [nhỏ nhất, lớn nhất]
         fire: [0.55, 1.25],

@@ -52,6 +52,10 @@ Lưu ý về tua thời gian:
 
 Đường nét đứt màu xanh là **quỹ đạo dự đoán** (chỉ tính trọng lực, bỏ qua lực đẩy và lực cản). Đường này được lưu lại và làm mới khoảng mỗi 200 ms, hoặc ngay khi thay đổi điều khiển; luôn bắt đầu từ vị trí hiện tại của tàu và được vẽ tương đối so với thiên thể chi phối để không bị rung khi Mặt Trăng hoặc Sao Hỏa di chuyển. Dấu X đỏ là chỗ sẽ va chạm.
 
+Nếu đường dự đoán dài hơn **1 km**, trên đường có các **mốc thời gian** (10s, 20s, 1 phút, 2 phút...) tính từ thời điểm hiện tại. Khoảng cách giữa các mốc tự thay đổi theo phần đường đang nhìn thấy và mức zoom.
+
+Sau khi hạ cánh, tàu đứng yên trên địa hình và di chuyển cùng thiên thể, kể cả khi màn hình kết quả đang hiện. Trong chiến dịch, tăng ga để cất cánh và bay tiếp.
+
 Khi tên lửa va chạm mạnh với bề mặt sẽ có **hiệu ứng nổ**: lửa, tia lửa, khói và mảnh vỡ bắn ra. Tốc độ va chạm càng cao thì càng nhiều hạt và hạt bay càng nhanh. Hạt chịu trọng lực, lực cản khí quyển (Mặt Trăng không có lực cản), nảy và dừng lại trên mặt đất. Hạ cánh mạnh nhưng chưa nổ chỉ tạo một ít bụi và tia lửa. Bấm **P** để tạm dừng hiệu ứng, **R** để chơi lại và xóa các hạt. Có thể chỉnh trong mục `explosion` của `js/config.js`.
 
 ## 4. Nhiệm vụ
@@ -79,6 +83,15 @@ Màn hình bắt đầu có **bảng chọn nhiệm vụ**. Mỗi thẻ ghi tên
 Sao: 3 sao khi làm tốt (đáp thật êm, sai số nhỏ, còn nhiều nhiên liệu), 2 sao khi hoàn thành, 1 sao khi thành công một phần.
 
 Điều khiển tên lửa tấn công giống tên lửa thường, chỉ khác là không tách tầng và xoay nhanh hơn.
+
+### Chỉ dẫn tới mục tiêu
+
+- Mục tiêu nằm trong màn hình được đánh dấu bằng **khung màu hồng** kèm tên và khoảng cách. Thành phố cần bảo vệ có màu xanh lá.
+- Nếu mục tiêu ở ngoài màn hình hoặc bị HUD che, **mũi tên ở mép màn hình** chỉ hướng tới mục tiêu, ghi tên, khoảng cách và vận tốc tương đối nếu mục tiêu đang di chuyển.
+- Bảng nhiệm vụ bên phải hiển thị khoảng cách, hướng trái/phải theo bề mặt, chênh lệch độ cao và tốc độ tiếp cận. Khi hạ cánh, bảng cho biết tàu có đang ở trên bệ hay không.
+- Khi đang hạ cánh, vòng tròn **Chạm đất dự đoán** cho biết tàu sẽ chạm đất ở đâu nếu không đốt động cơ, để so với bệ.
+- Bản đồ nhỏ và **bản đồ cục bộ** phía trên nó hiển thị mục tiêu bằng hình thoi ◆. Thu nhỏ màn hình xa thì có đường nét đứt mờ nối tàu với mục tiêu.
+- Ở các nhiệm vụ được phép hạ cánh bất cứ đâu, game chỉ dẫn tới một **vùng đáp gợi ý**; vẫn có thể hạ cánh an toàn ở nơi khác.
 
 ## 4b. Địa hình
 
@@ -131,6 +144,8 @@ rocket-sim/
     ├── physics.js   trọng lực, thông số quỹ đạo
     ├── rocket.js    tên lửa, lực đẩy, tách tầng, va chạm, dự đoán quỹ đạo
     ├── missions.js  danh mục nhiệm vụ, điều kiện thắng/thua, lưu tiến trình
+    ├── guidance.js  chỉ dẫn tới mục tiêu nhiệm vụ
+    ├── timemarkers.js mốc thời gian trên quỹ đạo dự đoán
     ├── input.js     bàn phím, chuột
     ├── particles.js hạt vụ nổ và bụi khi hạ cánh mạnh
     ├── render.js    vẽ canvas, minimap, mũi tên chỉ thiên thể

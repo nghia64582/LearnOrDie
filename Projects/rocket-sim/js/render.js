@@ -749,8 +749,9 @@
       bucket = -1;
     }
 
+    const endPoint = last.hit && RS.TimeMarkers ? RS.TimeMarkers.endpoint(pred, game) : null;
     for (let i = first; i < pts.length; i++) {
-      const p = pts[i];
+      const p = endPoint && i === pts.length - 1 ? endPoint : pts[i];
       const nx = sx(p.x), ny = sy(p.y);
       const len = Math.hypot(nx - px, ny - py);
       if (len < 1e-6) continue;
@@ -1214,6 +1215,7 @@
       RS.Guidance.drawBodyArrows(ctx, L);
       drawMinimap(ctx, game, w, h);
       RS.Guidance.draw(ctx, game, cam, w, h, L);
+      RS.TimeMarkers.draw(ctx, game.prediction, game, cam, w, h, L);
     },
     rulerRects,
     toggleRulers() {

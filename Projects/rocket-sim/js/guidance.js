@@ -171,6 +171,11 @@
     let horizontal = -delta * arcRadius;
     // Khi mục tiêu là tâm một thiên thể và tàu đang ở gần nó, dùng phương tiếp tuyến.
     if (t.kind === 'body' && ref === t.body) horizontal = dx * Math.sin(craftAng) - dy * Math.cos(craftAng);
+    // Thiên thể khác nằm phía trên đường chân trời: lấy độ lệch ngang thực tế.
+    if (ref !== t.body) {
+      const radial = dx * Math.cos(craftAng) + dy * Math.sin(craftAng);
+      if (radial >= 0) horizontal = dx * Math.sin(craftAng) - dy * Math.cos(craftAng);
+    }
 
     let craftAlt, targetAlt;
     if (t.kind === 'body') {
@@ -211,7 +216,7 @@
 
   function horizontalText(t) {
     const a = Math.abs(t.horizontal);
-    if (a < 1) return '0 m – ngay trước hướng thẳng đứng';
+    if (a < 1) return '0 m';
     return RS.fmtDist(a) + (t.horizontal < 0 ? ' ← bên trái' : ' → bên phải');
   }
   function signedDist(v) {
@@ -493,11 +498,18 @@
         for (const inset of [0, 35, 75]) {
           const ax = e.x - uy * step * 24 * sign - ux * inset;
           const ay = e.y + ux * step * 24 * sign - uy * inset;
-          // Thoát khỏi hình chữ nhật của nhãn theo đúng hướng, để nhãn nằm sát mũi tên.
-          const exit = Math.min(
-            Math.abs(ux) > 1e-6 ? (tw / 2) / Math.abs(ux) : Infinity,
-            Math.abs(uy) > 1e-6 ? 9 / Math.abs(uy) : Infinity);
-          const lx = ax - ux * (exit + 12), ly = ay - uy * (exit + 12);
+          // Chọn vị trí nhãn sát mũi tên, tránh để nhãn chồng lên mũi tên.
+          const placements = [];
+          for (const d of [[-ux, -uy], [1, 0], [-1, 0], [0, 1], [0, -1]]) {
+            const support = Math.abs(d[0]) * tw / 2 + Math.abs(d[1]) * 9;
+            placements.push([ax + d[0] * (support + 10), ay + d[1] * (support + 10)]);
+          }
+          let [lx, ly] = placements[0];
+          for (const pl of placements) {
+            const rr = rect(pl[0] - tw / 2, pl[1] - 9, tw, 18);
+            const arrow = rect(ax - 12, ay - 12, 24, 24);
+            if (valid(rr) && !overlap(rr, arrow)) { [lx, ly] = pl; break; }
+          }
           const ar = rect(ax - 12, ay - 12, 24, 24);
           const lr = rect(lx - tw / 2, ly - 9, tw, 18);
           if (k === 0 && inset === 0) fallback = { b, ax, ay, ang, text, lr };

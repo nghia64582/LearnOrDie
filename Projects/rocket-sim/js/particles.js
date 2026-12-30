@@ -89,7 +89,7 @@
       const c = Math.cos(angle), s = Math.sin(angle);
       const dx = tx * c + ux * s, dy = ty * c + uy * s;
 
-      const kindFactor = small ? rand(0.5, 1.2) : E.kindSpeed[kind];
+      const kindFactor = small ? rand(0.5, 1.2) : (E.kindSpeed[kind] ?? 0.6);
       const v = base * kindFactor * rand(E.spread[0], E.spread[1]);
       const lr = small ? E.lifetime.dust : (E.lifetime[kind] || E.lifetime.dust);
       const life = rand(lr[0], lr[1]);
