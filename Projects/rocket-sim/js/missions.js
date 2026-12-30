@@ -152,11 +152,11 @@
         const d = Math.abs(surfaceDist(b, ev.angle, m.pad.theta));
         const onPad = d <= m.pad.half + 6;
         if (!ev.safe) {
-          return { success: true, partial: true, stars: 1, text: 'Hạ cánh mạnh (' + ev.speed.toFixed(1) + ' m/s)' + (onPad ? ' trên bãi đáp' : ', cách bãi ' + RS.fmtDist(d)) };
+          return { success: true, partial: true, stars: 1, text: 'Hạ cánh mạnh (' + RS.fmtSpeed(ev.speed) + ')' + (onPad ? ' trên bãi đáp' : ', cách bãi ' + RS.fmtDist(d)) };
         }
         if (onPad) {
           const stars = ev.speed < 4 && fuelFrac(game.rocket) > 0.15 ? 3 : ev.speed < 7 ? 2 : 2;
-          return { success: true, stars, text: 'Hạ cánh êm trên bãi đáp (' + ev.speed.toFixed(1) + ' m/s)' };
+          return { success: true, stars, text: 'Hạ cánh êm trên bãi đáp (' + RS.fmtSpeed(ev.speed) + ')' };
         }
         return { success: true, partial: true, stars: 1, text: 'Hạ cánh an toàn nhưng ngoài bãi đáp, cách ' + RS.fmtDist(d) };
       },
@@ -324,7 +324,7 @@
     info(game, m) {
       const sp = LIST.find((x) => x.id === 'rendezvous').stationPos(game, m);
       const rk = game.rocket;
-      return [['Cách trạm', RS.fmtDist(Math.hypot(sp.x - rk.x, sp.y - rk.y))], ['Vận tốc tương đối', Math.hypot(sp.vx - rk.vx, sp.vy - rk.vy).toFixed(1) + ' m/s']];
+      return [['Cách trạm', RS.fmtDist(Math.hypot(sp.x - rk.x, sp.y - rk.y))], ['Vận tốc tương đối', RS.fmtSpeed(Math.hypot(sp.vx - rk.vx, sp.vy - rk.vy))]];
     },
     update(game, m) {
       const sp = LIST.find((x) => x.id === 'rendezvous').stationPos(game, m);
@@ -333,9 +333,9 @@
       const rv = Math.hypot(sp.vx - rk.vx, sp.vy - rk.vy);
       if (d < 150 && rv < 4) {
         m.hold = (m.hold || 0) + C.dt;
-        if (m.hold > 2) return { success: true, stars: d < 60 && rv < 1.5 ? 3 : 2, text: 'Ghép nối thành công! Cách ' + d.toFixed(0) + ' m, ' + rv.toFixed(1) + ' m/s' };
+        if (m.hold > 2) return { success: true, stars: d < 60 && rv < 1.5 ? 3 : 2, text: 'Ghép nối thành công! Cách ' + RS.fmtDist(d) + ', ' + RS.fmtSpeed(rv) };
       } else m.hold = 0;
-      if (d < 150 && rv > 25) return { fail: true, text: 'Va chạm mạnh với trạm vũ trụ (' + rv.toFixed(0) + ' m/s)' };
+      if (d < 150 && rv > 25) return { fail: true, text: 'Va chạm mạnh với trạm vũ trụ (' + RS.fmtSpeed(rv) + ')' };
       return null;
     },
   });
@@ -366,8 +366,8 @@
       const mo = body(game, 'moon');
       const d = Math.abs(surfaceDist(mo, ev.angle, m.padB.theta));
       if (d <= m.padB.half + 6) {
-        if (!ev.safe) return { success: true, partial: true, stars: 1, text: 'Đáp xuống bệ B nhưng hơi mạnh (' + ev.speed.toFixed(1) + ' m/s)' };
-        return { success: true, stars: ev.speed < 3 ? 3 : 2, text: 'Đáp êm xuống bệ B (' + ev.speed.toFixed(1) + ' m/s)' };
+        if (!ev.safe) return { success: true, partial: true, stars: 1, text: 'Đáp xuống bệ B nhưng hơi mạnh (' + RS.fmtSpeed(ev.speed) + ')' };
+        return { success: true, stars: ev.speed < 3 ? 3 : 2, text: 'Đáp êm xuống bệ B (' + RS.fmtSpeed(ev.speed) + ')' };
       }
       if (Math.abs(surfaceDist(mo, ev.angle, m.padA.theta)) <= m.padA.half + 6) { m.reached = false; return null; }
       return { success: true, partial: true, stars: 1, text: 'Hạ cánh ngoài bệ B, cách ' + RS.fmtDist(d) };
@@ -412,8 +412,8 @@
     objective() { return 'Hạ cánh an toàn trên bề mặt Mặt Trăng'; },
     onLand(game, m, ev) {
       if (ev.body !== 'moon') return { fail: true, text: 'Hạ cánh nhầm thiên thể' };
-      if (!ev.safe) return { success: true, partial: true, stars: 1, text: 'Hạ cánh mạnh (' + ev.speed.toFixed(1) + ' m/s)' };
-      return { success: true, stars: ev.speed < 3 ? 3 : 2, text: 'Hạ cánh an toàn trên Mặt Trăng (' + ev.speed.toFixed(1) + ' m/s)' };
+      if (!ev.safe) return { success: true, partial: true, stars: 1, text: 'Hạ cánh mạnh (' + RS.fmtSpeed(ev.speed) + ')' };
+      return { success: true, stars: ev.speed < 3 ? 3 : 2, text: 'Hạ cánh an toàn trên Mặt Trăng (' + RS.fmtSpeed(ev.speed) + ')' };
     },
   });
 
@@ -424,7 +424,7 @@
     const tp = targetPos(game, tg);
     const d = Math.hypot(tp.x - rk.x, tp.y - rk.y);
     const rows = [['Cách mục tiêu', RS.fmtDist(d)]];
-    if (tg.speed) rows.push(['Tốc độ mục tiêu', tg.speed.toFixed(0) + ' m/s']);
+    if (tg.speed) rows.push(['Tốc độ mục tiêu', RS.fmtSpeed(tg.speed)]);
     return rows;
   }
 
@@ -438,7 +438,7 @@
     if (d <= radius) {
       tg.alive = false;
       tg.destroyed = true;
-      return { success: true, stars: d < radius * 0.3 ? 3 : d < radius * 0.65 ? 2 : 1, text: 'Trúng mục tiêu! Sai số ' + d.toFixed(0) + ' m', hitTarget: tg };
+      return { success: true, stars: d < radius * 0.3 ? 3 : d < radius * 0.65 ? 2 : 1, text: 'Trúng mục tiêu! Sai số ' + RS.fmtDist(d), hitTarget: tg };
     }
     return { fail: true, text: 'Trượt mục tiêu ' + RS.fmtDist(d) };
   }
@@ -515,7 +515,7 @@
             rk.throttle = 0;
             const speed = Math.hypot(rk.vx, rk.vy);
             RS.Rocket.explode(rk, 'Đánh trúng ' + t.label, { body: RS.Planets.dominant(game.bodies, rk.x, rk.y).id, speed: Math.max(60, speed * 0.3), air: true });
-            return RS.Missions.finish(game, m, { success: true, stars: d < m.def.proximity * 0.35 ? 3 : 2, text: 'Đánh trúng ' + t.label + '! (cách ' + d.toFixed(0) + ' m)', airburst: true });
+            return RS.Missions.finish(game, m, { success: true, stars: d < m.def.proximity * 0.35 ? 3 : 2, text: 'Đánh trúng ' + t.label + '! (cách ' + RS.fmtDist(d) + ')', airburst: true });
           }
         }
       }

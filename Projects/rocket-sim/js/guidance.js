@@ -216,12 +216,12 @@
 
   function horizontalText(t) {
     const a = Math.abs(t.horizontal);
-    if (a < 1) return '0 m';
+    if (Number.isFinite(a) && a < 1) return '0 m';
     return RS.fmtDist(a) + (t.horizontal < 0 ? ' ← bên trái' : ' → bên phải');
   }
   function signedDist(v) {
     if (Math.abs(v) < 0.5) return '0 m';
-    return (v > 0 ? '+' : '−') + RS.fmtDist(Math.abs(v));
+    return RS.fmtSignedDist(v);
   }
 
   function landingImpact(game, t) {
@@ -252,9 +252,9 @@
     }
     rows.push(['Độ cao mục tiêu − tàu', signedDist(t.altitudeDiff)]);
     const cl = t.closing;
-    rows.push(['Tốc độ tiếp cận', Math.abs(cl) < 0.05 ? '0.0 m/s' :
-      (cl > 0 ? '' : '−') + Math.abs(cl).toFixed(1) + ' m/s' + (cl > 0 ? ' (lại gần)' : ' (xa ra)')]);
-    if (t.moving) rows.push(['Vận tốc tương đối', t.relSpeed.toFixed(1) + ' m/s']);
+    rows.push(['Tốc độ tiếp cận', !Number.isFinite(cl) ? '—' : Math.abs(cl) < 0.05 ? RS.fmtSpeed(0) :
+      (cl > 0 ? '' : '−') + RS.fmtSpeed(Math.abs(cl)) + (cl > 0 ? ' (lại gần)' : ' (xa ra)')]);
+    if (t.moving) rows.push(['Vận tốc tương đối', RS.fmtSpeed(t.relSpeed)]);
     if (t.occluded) rows.push(['Đường bay thẳng', 'Bị hành tinh che – bay vòng']);
     const imp = landingImpact(game, t);
     if (imp && imp.offset !== null) {
@@ -375,7 +375,7 @@
       const hidden = blocked.some((b) => inside(b, X, Y));
       const visible = X >= 4 && X <= w - 4 && Y >= 4 && Y <= h - 4 && !hidden;
       const lines = [t.name + ' · ' + RS.fmtDist(t.distance)];
-      if (t.moving) lines.push('Tương đối ' + t.relSpeed.toFixed(0) + ' m/s');
+      if (t.moving) lines.push('Tương đối ' + RS.fmtSpeed(t.relSpeed));
       if (t.occluded) lines.push('Bên kia hành tinh');
       const dsx = X - cx, dsy = Y - cy;
       const dl = Math.hypot(dsx, dsy);

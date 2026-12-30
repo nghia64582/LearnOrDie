@@ -13,10 +13,7 @@
   let lastMarkers = [];
 
   function label(t) {
-    if (t < 60) return t + 's';
-    if (t < 3600) return (t / 60) + ' phút';
-    if (t < 86400) return (t / 3600) + ' giờ';
-    return (t / 86400) + ' ngày';
+    return RS.fmtTime(t);
   }
 
   // Thời điểm và vị trí đường dự đoán chạm bề mặt, khớp với dấu X va chạm.

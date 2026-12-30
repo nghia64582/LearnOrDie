@@ -1029,6 +1029,7 @@
   function cleanNumber(v) { return Number(v.toPrecision(12)); }
 
   function formatDistance(m, rounded) {
+    if (!Number.isFinite(m)) return '—';
     if (m === 0) return '0';
     let km = m >= 1000;
     let v = km ? m / 1000 : m;
@@ -1036,7 +1037,8 @@
       v = Number(v.toPrecision(3));
       if (!km && v >= 1000) { km = true; v /= 1000; }
     }
-    return String(cleanNumber(v)) + (km ? ' km' : ' m');
+    if (!km && Math.abs(v) >= 999.95) { km = true; v = m / 1000; }
+    return RS.fmtNum(v) + (km ? ' km' : ' m');
   }
 
   function rulerScale(z) {

@@ -139,6 +139,7 @@ rocket-sim/
 ├── README.md
 └── js/
     ├── config.js    thông số
+    ├── format.js    định dạng số hiển thị (tối đa 1 chữ số thập phân)
     ├── terrain.js   địa hình thủ tục, quần xã, độ dốc, bệ phẳng
     ├── planets.js   thiên thể, quỹ đạo, khí quyển
     ├── physics.js   trọng lực, thông số quỹ đạo

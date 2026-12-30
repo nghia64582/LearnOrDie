@@ -4,13 +4,6 @@
   const RS = window.RS;
   const C = RS.CONFIG;
 
-  RS.fmtDist = function (m) {
-    const a = Math.abs(m);
-    if (a < 1000) return m.toFixed(0) + ' m';
-    if (a < 1e6) return (m / 1000).toFixed(a < 1e4 ? 2 : 1) + ' km';
-    return (m / 1000).toFixed(0) + ' km';
-  };
-
   const $ = (id) => document.getElementById(id);
   let els = null;
 
@@ -45,40 +38,40 @@
       const vh = -rvx * uy + rvy * ux;
       const alt = RS.Terrain.altitude(dom, rk.x, rk.y);
 
-      els.speed.textContent = el.speed.toFixed(1) + ' m/s';
-      els.vspeed.textContent = (vr >= 0 ? '+' : '') + vr.toFixed(1) + ' m/s';
-      els.hspeed.textContent = vh.toFixed(1) + ' m/s';
+      els.speed.textContent = RS.fmtSpeed(el.speed);
+      els.vspeed.textContent = RS.fmtSpeed(vr, true);
+      els.hspeed.textContent = RS.fmtSpeed(vh);
       els.alt.textContent = RS.fmtDist(Math.max(0, alt - RS.Rocket.extent(rk, dom)));
-      els.pos.textContent = '(' + (rk.x / 1000).toFixed(1) + ', ' + (rk.y / 1000).toFixed(1) + ') km';
+      els.pos.textContent = '(' + RS.fmtNum(rk.x / 1000) + ', ' + RS.fmtNum(rk.y / 1000) + ') km';
       els.body.textContent = dom.name;
-      els.throttle.textContent = Math.round(rk.throttle * 100) + '%';
+      els.throttle.textContent = RS.fmtPct(rk.throttle * 100);
       bar(els.throttleBar, rk.throttle, '#ffb347');
 
       // Hướng: 0° = thẳng đứng hướng ra ngoài so với thiên thể chi phối, + = nghiêng sang phải? Hiển thị so với phương thẳng đứng lên trên (trục +Y).
       let hd = (rk.angle * 180) / Math.PI; // 90 = lên
       hd = 90 - hd; // 0 = lên, dương = nghiêng sang phải
       hd = ((hd + 540) % 360) - 180;
-      els.heading.textContent = hd.toFixed(0) + '°';
+      els.heading.textContent = RS.fmtAngle(hd);
 
       const fc = RS.Rocket.fuelCurrent(rk), fcm = RS.Rocket.fuelCurrentMax(rk);
       const ft = RS.Rocket.fuelTotal(rk), ftm = RS.Rocket.fuelTotalMax(rk);
-      els.fuel.textContent = fc.toFixed(0) + ' kg (' + ((fc / fcm) * 100).toFixed(0) + '%)';
+      els.fuel.textContent = RS.fmtMass(fc) + ' (' + RS.fmtPct((fc / fcm) * 100) + ')';
       bar(els.fuelbar, fc / fcm, fc / fcm < 0.15 ? '#ff5555' : '#4fc3f7');
-      els.fuelTotal.textContent = ft.toFixed(0) + ' / ' + ftm.toFixed(0) + ' kg';
+      els.fuelTotal.textContent = RS.fmtNum(ft) + ' / ' + RS.fmtMass(ftm);
       bar(els.fuelTotalBar, ft / ftm, '#4fc3f7');
 
-      els.structure.textContent = Math.max(0, rk.structure).toFixed(0) + '%';
+      els.structure.textContent = RS.fmtPct(Math.max(0, rk.structure));
       bar(els.structureBar, rk.structure / 100, rk.structure < 40 ? '#ff5555' : '#7ed957');
 
       const st = rk.stages[rk.stageIndex];
       const gLoc = dom.mu / (r * r);
       const twr = st ? (st.thrust * rk.throttle) / (RS.Rocket.mass(rk) * gLoc) : 0;
-      els.twr.textContent = twr.toFixed(2);
-      els.stage.textContent = st ? st.name + ' (' + (rk.stageIndex + 1) + '/' + rk.stages.length + ')' : '—';
-      els.warp.textContent = game.warp + 'x' + (game.warpLimited ? ' ⚠' : '');
-      els.mass.textContent = RS.Rocket.mass(rk).toFixed(0) + ' kg';
-      els.gforce.textContent = rk.gForce.toFixed(2) + ' G';
-      els.heat.textContent = (rk.heat * 100).toFixed(0) + '%';
+      els.twr.textContent = RS.fmtNum(twr);
+      els.stage.textContent = st ? st.name + ' (' + RS.fmtNum(rk.stageIndex + 1) + '/' + RS.fmtNum(rk.stages.length) + ')' : '—';
+      els.warp.textContent = (Number.isFinite(game.warp) ? RS.fmtNum(game.warp) + 'x' : '—') + (game.warpLimited ? ' ⚠' : '');
+      els.mass.textContent = RS.fmtMass(RS.Rocket.mass(rk));
+      els.gforce.textContent = (Number.isFinite(rk.gForce) ? RS.fmtNum(rk.gForce) + ' G' : '—');
+      els.heat.textContent = RS.fmtPct(rk.heat * 100);
       els.time.textContent = RS.fmtTime(game.simTime);
 
       const periAlt = el.rp - dom.radius;
@@ -136,11 +129,5 @@
       if (game.warpLimited) w.push('Tua nhanh bị giới hạn');
       els.warnings.innerHTML = w.map((t) => '<div>' + t + '</div>').join('');
     },
-  };
-
-  RS.fmtTime = function (t) {
-    t = Math.floor(t);
-    const hh = Math.floor(t / 3600), mm = Math.floor((t % 3600) / 60), ss = t % 60;
-    return (hh > 0 ? hh + ':' + String(mm).padStart(2, '0') : String(mm)) + ':' + String(ss).padStart(2, '0');
   };
 })();

@@ -232,7 +232,7 @@
 
       // Tên lửa tấn công: chạm đâu cũng nổ.
       if (VC.type === 'missile') {
-        RS.Rocket.explode(rk, 'Tên lửa chạm ' + (water ? 'mặt biển' : 'bề mặt') + ' ở ' + speed.toFixed(0) + ' m/s',
+        RS.Rocket.explode(rk, 'Tên lửa chạm ' + (water ? 'mặt biển' : 'bề mặt') + ' ở ' + RS.fmtSpeed(speed),
           { body: b.id, speed, water, angle: a, missile: true });
         return;
       }
@@ -241,7 +241,7 @@
       let explode = false;
       let reason = null;
       if (water) { explode = true; reason = 'Rơi xuống biển'; }
-      else if (slopeDeg > (C.terrain.maxSlopeDeg || 22) && !pad) { explode = true; reason = 'Hạ cánh trên sườn dốc ' + slopeDeg.toFixed(0) + '° – tàu bị đổ'; }
+      else if (slopeDeg > (C.terrain.maxSlopeDeg || 22) && !pad) { explode = true; reason = 'Hạ cánh trên sườn dốc ' + RS.fmtAngle(slopeDeg) + ' – tàu bị đổ'; }
       if (speed > L.destroySpeed) explode = true;
       else if (speed > L.safeSpeed) damage += (speed - L.safeSpeed) * L.damagePerMps;
       if (tilt > L.crashTiltDeg) explode = true;
@@ -252,7 +252,7 @@
       rk.structure -= damage;
       if (rk.structure <= 0) explode = true;
       if (explode) {
-        RS.Rocket.explode(rk, (reason ? reason + ' (' + b.name + ', ' : 'Va chạm với ' + b.name + ' ở ') + speed.toFixed(1) + ' m/s' + (reason ? ')' : ''),
+        RS.Rocket.explode(rk, (reason ? reason + ' (' + b.name + ', ' : 'Va chạm với ' + b.name + ' ở ') + RS.fmtSpeed(speed) + (reason ? ')' : ''),
           { body: b.id, speed, water, angle: a });
         return;
       }
@@ -265,8 +265,8 @@
       rk.events.push({
         type: 'land', body: b.id, safe, speed, tilt, damage, angle: a, slope: slopeDeg, pad: pad ? pad.id : null,
         text: (safe ? 'Hạ cánh an toàn trên ' : 'Hạ cánh mạnh trên ') + b.name +
-          ' (' + speed.toFixed(1) + ' m/s, nghiêng ' + tilt.toFixed(0) + '°)' +
-          (damage > 0 ? ' – cấu trúc -' + damage.toFixed(0) + '%' : ''),
+          ' (' + RS.fmtSpeed(speed) + ', nghiêng ' + RS.fmtAngle(tilt) + ')' +
+          (damage > 0 ? ' – cấu trúc -' + RS.fmtPct(damage) : ''),
       });
     },
 
