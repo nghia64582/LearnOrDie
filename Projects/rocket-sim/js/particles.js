@@ -285,8 +285,8 @@
   }
 
   function drawParticle(ctx, p, b, cam, w, h) {
-    const sx = w / 2 + (b.x + p.x - cam.x) * cam.zoom;
-    const sy = h / 2 - (b.y + p.y - cam.y) * cam.zoom;
+    const sx = w / 2 + (((b.x - cam.x) + (p.x))) * cam.zoom;
+    const sy = h / 2 - (((b.y - cam.y) + (p.y))) * cam.zoom;
     const u = clamp(p.age / p.life, 0, 1);
     let size = p.size;
     if (p.kind === 'smoke') size *= 1 + 2.8 * u;
@@ -421,8 +421,8 @@
 
         for (const burst of S.bursts) {
           if (burst.bodyId !== b.id) continue;
-          const sx = w / 2 + (b.x + burst.x - cam.x) * cam.zoom;
-          const sy = h / 2 - (b.y + burst.y - cam.y) * cam.zoom;
+          const sx = w / 2 + (((b.x - cam.x) + (burst.x))) * cam.zoom;
+          const sy = h / 2 - (((b.y - cam.y) + (burst.y))) * cam.zoom;
           if (burst.age < E.shockwaveDuration) {
             const u = burst.age / E.shockwaveDuration;
             const radius = Math.max(1, burst.radius * 2.8 * cam.zoom * (1 - (1 - u) * (1 - u)));

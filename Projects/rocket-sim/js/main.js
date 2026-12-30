@@ -63,6 +63,7 @@
     game.warp = 1;
     game.mapMode = false;
     game.acc = 0;
+    previous = null;
     game.cam.x = game.rocket.x;
     game.cam.y = game.rocket.y;
     game.cam.zoom = game.cam.targetZoom = C.camera.startZoom;
@@ -278,8 +279,125 @@
   }
 
   const snapshot = [];
+
+  // Trạng thái ngay trước bước vật lý cuối cùng, chỉ dùng để nội suy khi vẽ.
+  let previous = null;
+  const prevBuffer = { bodies: [], targets: [], incoming: null };
+  function savePreviousState() {
+    const rk = game.rocket, m = game.mission, q = prevBuffer;
+    q.rocket = rk;
+    q.time = game.simTime;
+    q.x = rk.x; q.y = rk.y; q.vx = rk.vx; q.vy = rk.vy;
+    q.landed = rk.landed; q.landedBody = rk.landedBody;
+    q.bodies.length = game.bodies.length;
+    for (let i = 0; i < game.bodies.length; i++) {
+      const b = game.bodies[i];
+      const a = q.bodies[i] || (q.bodies[i] = {});
+      a.x = b.x; a.y = b.y; a.vx = b.vx; a.vy = b.vy;
+    }
+    const ts = m ? (m.targets || []) : [];
+    q.targets.length = ts.length;
+    for (let i = 0; i < ts.length; i++) {
+      const a = q.targets[i] || (q.targets[i] = {});
+      a.t = ts[i]; a.theta = ts[i].theta;
+    }
+    if (m && m.incoming) {
+      if (!q.incomingStore) q.incomingStore = { x: 0, y: 0 };
+      q.incomingStore.x = m.incoming.x; q.incomingStore.y = m.incoming.y;
+      q.incoming = q.incomingStore;
+    } else q.incoming = null;
+    previous = q;
+  }
+
+  // Đổi tạm sang trạng thái nội suy trong lúc vẽ, giữ nguyên tham chiếu tới thiên thể.
+  // Vật lý không bao giờ nhìn thấy trạng thái tạm này.
+  function renderInterpolated(fn) {
+    const q = previous, rk = game.rocket, m = game.mission;
+    const active = game.state === 'playing' || (game.state === 'paused' && pausedFrom === 'playing');
+    if (!q || !active || q.rocket !== rk || rk.crashed ||
+        rk.x !== q.endX || rk.y !== q.endY || game.simTime !== q.endTime) {
+      game.cam.x = rk.x; game.cam.y = rk.y;
+      return fn();
+    }
+    const alpha = Math.max(0, Math.min(1, game.acc / C.dt));
+    const mix = (a, b) => a + (b - a) * alpha;
+    const saved = [];
+    function save(o, keys) {
+      const v = {};
+      for (const k of keys) v[k] = o[k];
+      saved.push([o, v]);
+    }
+
+    const ref = (rk.landed && rk.landedBody) || RS.Planets.dominant(game.bodies, rk.x, rk.y);
+    const bi = game.bodies.indexOf(ref);
+    const pb = q.bodies[bi];
+    const oldRelX = q.x - pb.x, oldRelY = q.y - pb.y;
+    const relX = rk.x - ref.x, relY = rk.y - ref.y;
+    const rvx0 = q.vx - pb.vx, rvy0 = q.vy - pb.vy;
+    const rvx1 = rk.vx - ref.vx, rvy1 = rk.vy - ref.vy;
+
+    try {
+      save(rk, ['x', 'y', 'vx', 'vy']);
+      for (let i = 0; i < game.bodies.length; i++) {
+        const b = game.bodies[i], a = q.bodies[i];
+        save(b, ['x', 'y', 'vx', 'vy']);
+        b.x = mix(a.x, b.x); b.y = mix(a.y, b.y);
+        b.vx = mix(a.vx, b.vx); b.vy = mix(a.vy, b.vy);
+      }
+      if (rk.landed) {
+        RS.Rocket.placeOnSurface(rk);
+      } else {
+        rk.x = ref.x + mix(oldRelX, relX);
+        rk.y = ref.y + mix(oldRelY, relY);
+        rk.vx = ref.vx + mix(rvx0, rvx1);
+        rk.vy = ref.vy + mix(rvy0, rvy1);
+      }
+      save(game, ['simTime']);
+      game.simTime = mix(q.time, game.simTime);
+
+      if (m) {
+        for (const a of q.targets) {
+          save(a.t, ['theta']);
+          a.t.theta = mix(a.theta, a.t.theta);
+        }
+        if (m.incoming && q.incoming) {
+          save(m.incoming, ['x', 'y']);
+          m.incoming.x = mix(q.incoming.x, m.incoming.x);
+          m.incoming.y = mix(q.incoming.y, m.incoming.y);
+        }
+        save(m, ['leadHint']);
+        updateLeadHint();
+      }
+
+      // Nội suy hạt theo cùng thời điểm hiển thị.
+      const lag = q.endTime - game.simTime;
+      if (lag > 0) {
+        for (const pt of RS.Particles.list) {
+          if (pt.state !== 'air') continue;
+          const b = RS.Planets.byId(game.bodies, pt.bodyId);
+          if (!b) continue;
+          save(pt, ['x', 'y']);
+          const dt = Math.min(lag, pt.age);
+          const x = pt.x - pt.vx * dt, y = pt.y - pt.vy * dt;
+          const r = Math.hypot(x, y);
+          if (r >= RS.Terrain.surfaceRadius(b, Math.atan2(y, x))) {
+            pt.x = x; pt.y = y;
+          }
+        }
+      }
+      game.cam.x = rk.x; game.cam.y = rk.y;
+      return fn();
+    } finally {
+      for (let i = saved.length - 1; i >= 0; i--) {
+        const entry = saved[i];
+        Object.assign(entry[0], entry[1]);
+      }
+    }
+  }
+
   function stepPhysics(dt) {
     const rk = game.rocket;
+    savePreviousState();
     // lưu vị trí thiên thể ở đầu bước (cho Velocity Verlet / lực cản)
     snapshot.length = 0;
     for (const b of game.bodies) snapshot.push({ ...b });
@@ -305,6 +423,9 @@
     if (rk.events.length) handleEvents();
     if (game.state === 'success' || game.state === 'crashed') anchorFinishedCraft();
     emitTrail(dt);
+    if (previous) {
+      previous.endX = rk.x; previous.endY = rk.y; previous.endTime = game.simTime;
+    }
   }
 
   // Sau khi kết thúc nhiệm vụ, giữ tàu cố định so với thiên thể.
@@ -471,7 +592,9 @@
     flushParticles();
     if (game.state !== 'paused' && rk && rk.landed && !rk.crashed && game.state === 'playing') {
       // Giữ tàu đã hạ cánh trên địa hình cả trong các khung hình không chạy bước vật lý.
+      const unchanged = previous && rk.x === previous.endX && rk.y === previous.endY;
       RS.Rocket.placeOnSurface(rk);
+      if (unchanged) { previous.endX = rk.x; previous.endY = rk.y; }
     }
 
     if (game.state === 'success' && game.resultDelay > 0) {
@@ -490,14 +613,11 @@
     const cam = game.cam;
     if (game.mapMode) cam.targetZoom = mapZoom();
     cam.zoom *= Math.pow(cam.targetZoom / cam.zoom, Math.min(1, real * 8));
-    const k = Math.min(1, C.camera.followLerp + real * 4);
-    cam.x += (rk.x - cam.x) * k;
-    cam.y += (rk.y - cam.y) * k;
-
     updatePrediction(performance.now());
     updateLeadHint();
 
-    RS.Render.draw(ctx, game, window.innerWidth, window.innerHeight);
+    // Camera bám chính xác tàu; chỉ độ phóng to được làm mượt.
+    renderInterpolated(() => RS.Render.draw(ctx, game, window.innerWidth, window.innerHeight));
     RS.HUD.update(game);
 
     if (game.toastTimer > 0) {

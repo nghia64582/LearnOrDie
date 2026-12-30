@@ -272,7 +272,7 @@
         const a = angs[k];
         const wob = Math.sin(a * b.radius / 35 + time * 2.2) * 1.2 + Math.sin(a * b.radius / 11 - time * 1.3) * 0.5;
         const r = b.radius + wob;
-        const X = px(b.x + Math.cos(a) * r), Y = py(b.y + Math.sin(a) * r);
+        const X = w / 2 + ((b.x - cam.x) + Math.cos(a) * r) * z, Y = h / 2 - ((b.y - cam.y) + Math.sin(a) * r) * z;
         if (X < -20 || X > w + 20 || Y < -20 || Y > h + 20) { drawing = false; continue; }
         if (!drawing) { ctx.moveTo(X, Y); drawing = true; } else ctx.lineTo(X, Y);
       }
@@ -306,7 +306,7 @@
       if (sea) continue;
       if (RS.Terrain.onPad(b, a)) continue;
       const r = RS.Terrain.surfaceRadius(b, a);
-      const X = px(b.x + Math.cos(a) * r), Y = py(b.y + Math.sin(a) * r);
+      const X = w / 2 + ((b.x - cam.x) + Math.cos(a) * r) * z, Y = h / 2 - ((b.y - cam.y) + Math.sin(a) * r) * z;
       if (!onScreen(X, Y, w, h, 80)) continue;
       const rnd = hash(s, 23), rnd2 = hash(s, 37);
       drawn++;
@@ -414,8 +414,8 @@
   function localFrame(ctx, b, theta, cam, w, h, extra) {
     const z = cam.zoom;
     const r = RS.Terrain.surfaceRadius(b, theta) + (extra || 0);
-    const X = w / 2 + (b.x + Math.cos(theta) * r - cam.x) * z;
-    const Y = h / 2 - (b.y + Math.sin(theta) * r - cam.y) * z;
+    const X = w / 2 + (((b.x - cam.x) + (Math.cos(theta) * r))) * z;
+    const Y = h / 2 - (((b.y - cam.y) + (Math.sin(theta) * r))) * z;
     ctx.translate(X, Y);
     ctx.rotate(-theta + Math.PI / 2);
     return { X, Y };
@@ -424,8 +424,8 @@
   function drawPadsAndSites(ctx, b, cam, w, h) {
     const z = cam.zoom;
     for (const p of b.terrain.pads) {
-      const X = w / 2 + (b.x + Math.cos(p.theta) * (b.radius + p.level) - cam.x) * z;
-      const Y = h / 2 - (b.y + Math.sin(p.theta) * (b.radius + p.level) - cam.y) * z;
+      const X = w / 2 + (((b.x - cam.x) + (Math.cos(p.theta) * (b.radius + p.level)))) * z;
+      const Y = h / 2 - (((b.y - cam.y) + (Math.sin(p.theta) * (b.radius + p.level)))) * z;
       if (!onScreen(X, Y, w, h, 200)) continue;
       ctx.save();
       localFrame(ctx, b, p.theta, cam, w, h);
@@ -474,8 +474,8 @@
     for (let i = 0; i < count; i++) {
       const a = (i / count) * TAU + time * 0.0008 * (1 + (i % 3) * 0.3);
       const rr = r + Math.sin(i * 7.3) * 600;
-      const X = w / 2 + (b.x + Math.cos(a) * rr - cam.x) * z;
-      const Y = h / 2 - (b.y + Math.sin(a) * rr - cam.y) * z;
+      const X = w / 2 + (((b.x - cam.x) + (Math.cos(a) * rr))) * z;
+      const Y = h / 2 - (((b.y - cam.y) + (Math.sin(a) * rr))) * z;
       const size = (500 + (i * 97) % 700) * pxPerM;
       if (size < 2 || !onScreen(X, Y, w, h, size * 2)) continue;
       ctx.translate(X, Y);
@@ -712,8 +712,8 @@
     }
 
     ctx.save();
-    const sx = (x) => w / 2 + (body.x + x - cam.x) * cam.zoom;
-    const sy = (y) => h / 2 - (body.y + y - cam.y) * cam.zoom;
+    const sx = (x) => w / 2 + (((body.x - cam.x) + (x))) * cam.zoom;
+    const sy = (y) => h / 2 - (((body.y - cam.y) + (y))) * cam.zoom;
     const last = pts[pts.length - 1];
     ctx.setLineDash([6, 6]);
     ctx.lineWidth = 1.5;
@@ -836,8 +836,8 @@
     for (const tg of m.targets || []) {
       const b = RS.Planets.byId(game.bodies, tg.body);
       const r = RS.Terrain.surfaceRadius(b, tg.theta) + (tg.alt || 0);
-      const X = w / 2 + (b.x + Math.cos(tg.theta) * r - cam.x) * z;
-      const Y = h / 2 - (b.y + Math.sin(tg.theta) * r - cam.y) * z;
+      const X = w / 2 + (((b.x - cam.x) + (Math.cos(tg.theta) * r))) * z;
+      const Y = h / 2 - (((b.y - cam.y) + (Math.sin(tg.theta) * r))) * z;
       const destroyed = tg.destroyed;
       if (onScreen(X, Y, w, h, 120)) {
         ctx.save();
@@ -855,8 +855,8 @@
       const b = RS.Planets.byId(game.bodies, m.city.body);
       const th = m.city.theta;
       const r = RS.Terrain.surfaceRadius(b, th);
-      const X = w / 2 + (b.x + Math.cos(th) * r - cam.x) * z;
-      const Y = h / 2 - (b.y + Math.sin(th) * r - cam.y) * z;
+      const X = w / 2 + (((b.x - cam.x) + (Math.cos(th) * r))) * z;
+      const Y = h / 2 - (((b.y - cam.y) + (Math.sin(th) * r))) * z;
       if (onScreen(X, Y, w, h, 600)) {
         ctx.save();
         ctx.translate(X, Y);
@@ -922,8 +922,8 @@
       const b = RS.Planets.byId(game.bodies, imp.bodyId);
       if (b) {
         const r = RS.Terrain.surfaceRadius(b, imp.angle);
-        const X = w / 2 + (b.x + Math.cos(imp.angle) * r - cam.x) * z;
-        const Y = h / 2 - (b.y + Math.sin(imp.angle) * r - cam.y) * z;
+        const X = w / 2 + (((b.x - cam.x) + (Math.cos(imp.angle) * r))) * z;
+        const Y = h / 2 - (((b.y - cam.y) + (Math.sin(imp.angle) * r))) * z;
         if (onScreen(X, Y, w, h, 20)) {
           ctx.save();
           ctx.strokeStyle = '#ff5a5a';
