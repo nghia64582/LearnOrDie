@@ -431,14 +431,15 @@
       localFrame(ctx, b, p.theta, cam, w, h);
       const hw = p.half * z;
       ctx.fillStyle = '#6d6f78';
-      ctx.fillRect(-hw, -1.5 * z, hw * 2, 1.5 * z);
+      // Mặt trên của bệ trùng với mặt địa hình dùng để va chạm.
+      ctx.fillRect(-hw, 0, hw * 2, 1.5 * z);
       if (hw > 6) {
         ctx.fillStyle = '#f2c230';
         const n = Math.max(2, Math.floor(p.half / 6));
-        for (let k = -n; k < n; k++) if ((k + n) % 2 === 0) ctx.fillRect((k * p.half / n) * z, -1.5 * z, (p.half / n) * z, 0.5 * z);
+        for (let k = -n; k < n; k++) if ((k + n) % 2 === 0) ctx.fillRect((k * p.half / n) * z, 0, (p.half / n) * z, 0.5 * z);
         ctx.strokeStyle = '#ffe066';
         ctx.lineWidth = Math.max(1, 0.3 * z);
-        ctx.beginPath(); ctx.arc(0, -1.5 * z, Math.min(hw * 0.5, 8 * z), Math.PI, TAU); ctx.stroke();
+        ctx.beginPath(); ctx.arc(0, 0, Math.min(hw * 0.5, 8 * z), Math.PI, TAU); ctx.stroke();
       }
       if (p.label && hw > 8) {
         ctx.fillStyle = '#ffe066';
@@ -790,38 +791,11 @@
     ctx.restore();
   }
 
-  function drawOffscreenArrows(ctx, bodies, cam, w, h) {
-    const margin = 28;
-    for (const b of bodies) {
-      const sx = w / 2 + (b.x - cam.x) * cam.zoom;
-      const sy = h / 2 - (b.y - cam.y) * cam.zoom;
-      const r = b.radius * cam.zoom;
-      if (sx + r >= 0 && sx - r <= w && sy + r >= 0 && sy - r <= h) continue;
-      const dx = sx - w / 2, dy = sy - h / 2;
-      const ang = Math.atan2(dy, dx);
-      // giao với mép màn hình
-      const hw = w / 2 - margin, hh = h / 2 - margin;
-      const t = Math.min(hw / Math.max(Math.abs(Math.cos(ang)), 1e-6), hh / Math.max(Math.abs(Math.sin(ang)), 1e-6));
-      const ax = w / 2 + Math.cos(ang) * t, ay = h / 2 + Math.sin(ang) * t;
-      ctx.save();
-      ctx.translate(ax, ay);
-      ctx.rotate(ang);
-      ctx.fillStyle = b.color;
-      ctx.beginPath(); ctx.moveTo(12, 0); ctx.lineTo(-6, -7); ctx.lineTo(-6, 7); ctx.closePath(); ctx.fill();
-      ctx.restore();
-      ctx.fillStyle = '#fff';
-      ctx.font = '11px sans-serif';
-      ctx.textAlign = 'center';
-      const dist = Math.hypot(b.x - cam.x, b.y - cam.y) - b.radius;
-      ctx.fillText(b.name + ' ' + RS.fmtDist(dist), ax - Math.cos(ang) * 26, ay - Math.sin(ang) * 26 + 4);
-    }
-  }
-
   function drawMinimap(ctx, game, w, h) {
     const size = 170;
     const mx = w - size - 12, my = h - size - 12;
     ctx.save();
-    ctx.fillStyle = 'rgba(5,8,20,0.7)';
+    ctx.fillStyle = 'rgb(8,12,28)';
     ctx.strokeStyle = 'rgba(255,255,255,0.25)';
     ctx.fillRect(mx, my, size, size);
     ctx.strokeRect(mx, my, size, size);
@@ -849,6 +823,7 @@
     ctx.strokeStyle = 'rgba(255,255,255,0.35)';
     ctx.strokeRect(cx + game.cam.x * s - vw / 2, cy - game.cam.y * s - vh / 2, Math.min(vw, size), Math.min(vh, size));
     ctx.restore();
+    RS.Guidance.drawMinimap(ctx, game, cx, cy, s, mx, my, size);
   }
 
 
@@ -874,7 +849,6 @@
         else if (tg.kind === 'plane') drawPlane(ctx, z, tg, b);
         ctx.restore();
       }
-      if (!destroyed && tg.alive !== false) marker(ctx, X, Y, w, h, tg.label || 'Mục tiêu', '#ff5a5a', time);
     }
     // thành phố
     if (m.city) {
@@ -890,7 +864,6 @@
         drawCity(ctx, z, m.city.destroyed);
         ctx.restore();
       }
-      marker(ctx, X, Y - 40 * z, w, h, 'Thành phố', '#7ed957', time);
     }
     // vật thể đạn đạo
     const inc = m.incoming;
@@ -905,7 +878,6 @@
         ctx.fillStyle = '#ffb347';
         ctx.beginPath(); ctx.moveTo(L / 2, 0); ctx.lineTo(-L / 2, -L * 0.2); ctx.lineTo(-L / 2, L * 0.2); ctx.closePath(); ctx.fill();
         ctx.restore();
-        marker(ctx, X, Y, w, h, 'Vật thể lạ', '#ffb347', time);
       }
     }
     // trạm vũ trụ
@@ -928,7 +900,6 @@
         ctx.beginPath(); ctx.moveTo(S * 0.3 + k * S * 0.15, -S * 0.12); ctx.lineTo(S * 0.3 + k * S * 0.15, S * 0.12); ctx.stroke();
       }
       ctx.restore();
-      marker(ctx, X, Y, w, h, 'Trạm vũ trụ', '#8fd3ff', time);
     }
     // dấu đón đầu
     if (m.leadHint && game.state !== 'menu') {
@@ -964,37 +935,6 @@
     }
   }
 
-  function marker(ctx, X, Y, w, h, label, color, time) {
-    ctx.save();
-    if (onScreen(X, Y, w, h, 0)) {
-      const pulse = 14 + Math.sin(time * 4) * 3;
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 1.5;
-      ctx.beginPath(); ctx.arc(X, Y, pulse + 8, 0, TAU); ctx.stroke();
-      ctx.fillStyle = color;
-      ctx.font = 'bold 11px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText(label, X, Y - pulse - 14);
-    } else {
-      // mũi tên ở mép màn hình
-      const margin = 30;
-      const ang = Math.atan2(Y - h / 2, X - w / 2);
-      const hw = w / 2 - margin, hh = h / 2 - margin;
-      const t = Math.min(hw / Math.max(Math.abs(Math.cos(ang)), 1e-6), hh / Math.max(Math.abs(Math.sin(ang)), 1e-6));
-      const ax = w / 2 + Math.cos(ang) * t, ay = h / 2 + Math.sin(ang) * t;
-      ctx.translate(ax, ay);
-      ctx.rotate(ang);
-      ctx.fillStyle = color;
-      ctx.beginPath(); ctx.moveTo(12, 0); ctx.lineTo(-6, -7); ctx.lineTo(-6, 7); ctx.closePath(); ctx.fill();
-      ctx.rotate(-ang);
-      ctx.fillStyle = color;
-      ctx.font = 'bold 11px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText(label, -Math.cos(ang) * 30, -Math.sin(ang) * 30 + 4);
-    }
-    ctx.restore();
-  }
-
   function drawBunker(ctx, z) {
     const S = Math.max(0.6, z);
     ctx.fillStyle = '#6b6f5a';
@@ -1016,7 +956,7 @@
   function drawShip(ctx, z, dir, time) {
     const S = Math.max(0.5, z);
     ctx.scale(dir < 0 ? -1 : 1, 1);
-    const bob = Math.sin(time * 1.5) * 0.6 * S;
+    const bob = -(0.5 + 0.5 * Math.sin(time * 1.5)) * 0.6 * S;
     ctx.translate(0, bob);
     ctx.fillStyle = '#5b6470';
     ctx.beginPath();
@@ -1111,7 +1051,9 @@
     return { step, spacing: step * z, divisions: 10 };
   }
 
+  const rulerRects = [];
   function drawRulers(ctx, game, w, h) {
+    rulerRects.length = 0;
     if (!showRulers || game.state === 'menu') return;
     const z = game.cam.zoom;
     if (!(z > 0) || w < 320 || h < 200) return;
@@ -1174,6 +1116,7 @@
     ctx.font = font;
 
     function background(x, y, width, height) {
+      rulerRects.push({ x, y, w: width, h: height });
       ctx.fillStyle = 'rgba(8,12,28,0.72)';
       ctx.fillRect(x, y, width, height);
     }
@@ -1262,12 +1205,17 @@
       for (const b of game.bodies) drawBody(ctx, b, cam, w, h, game.simTime);
       if (game.state !== 'menu' && !game.rocket.crashed) drawPrediction(ctx, game.prediction, game, cam, w, h);
       drawTargets(ctx, game, cam, w, h);
+      RS.Guidance.drawPaths(ctx, game, cam, w, h);
       drawRocket(ctx, game.rocket, cam, w, h);
       RS.Particles.draw(ctx, game, cam, w, h);
-      drawOffscreenArrows(ctx, game.bodies, cam, w, h);
-      drawMinimap(ctx, game, w, h);
       drawRulers(ctx, game, w, h);
+      const L = RS.Guidance.layout(ctx, game, cam, w, h, showRulers);
+      RS.Guidance.lastLayout = L;
+      RS.Guidance.drawBodyArrows(ctx, L);
+      drawMinimap(ctx, game, w, h);
+      RS.Guidance.draw(ctx, game, cam, w, h, L);
     },
+    rulerRects,
     toggleRulers() {
       showRulers = !showRulers;
       return showRulers;

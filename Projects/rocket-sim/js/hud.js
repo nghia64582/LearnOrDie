@@ -98,7 +98,14 @@
         rows.push(['Thời gian', RS.fmtTime(m.time) + (m.def.timeLimit ? ' / ' + RS.fmtTime(m.def.timeLimit) : '')]);
         const th = Math.atan2(rk.y - dom.y, rk.x - dom.x);
         rows.push(['Địa hình', RS.Terrain.biomeName(dom, th)]);
-        if (m.def.info) for (const r2 of m.def.info(game, m)) rows.push(r2);
+        const guided = RS.Guidance.targets(game).length > 0;
+        if (m.def.info) for (const r2 of m.def.info(game, m)) {
+          if (guided && ['Cách bãi đáp', 'Cách bệ B', 'Cách mục tiêu', 'Cách trạm', 'Vận tốc tương đối'].includes(r2[0])) continue;
+          rows.push(r2);
+        }
+        const targetEl = document.getElementById('h-target');
+        targetEl.classList.toggle('hidden', !guided);
+        if (guided) targetEl.innerHTML = RS.Guidance.hudHTML(game);
         if (m.def.missile && game.prediction && game.prediction.impact && !rk.landed) {
           const imp = game.prediction.impact;
           const tg = m.targets && m.targets[0];

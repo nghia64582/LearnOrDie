@@ -66,5 +66,9 @@ button.secondary:hover { background: #3a4670; }
 .stars { font-size: 26px; color: #ffd54a; letter-spacing: 3px; margin: 6px 0 12px; }
 .mname { color: #8fb8ff; font-weight: 700; margin-bottom: 4px; }
 #h-missioninfo { margin-bottom: 6px; }
+#h-target { border-top: 1px solid rgba(255,79,216,0.4); padding-top: 6px; margin-bottom: 8px; }
+#h-target .title { color: #ff4fd8; }
+#h-target .row b { text-align: right; }
+#missions { width: 300px; }
 #h-missioninfo .row b { color: #fff; }
 #result.overlay { background: rgba(0,0,0,0.25); align-items: flex-start; padding-top: 12vh; }
