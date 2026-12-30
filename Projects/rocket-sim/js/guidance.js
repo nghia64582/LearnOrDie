@@ -279,30 +279,38 @@
   }
   function inside(r, x, y) { return x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h; }
 
-  function localMapRect(game, w, h) {
-    const size = 170;
-    const mainY = h - size - 12;
-    const y = mainY - size - 8;
-    if (w < 800 || h < 500) return null;
-    const panel = document.getElementById('missions');
-    if (panel) {
-      const p = panel.getBoundingClientRect();
-      if (p.height && p.bottom + 8 > y) return null;
-    }
-    return rect(w - size - 12 - (RS.ThrottleLever ? RS.ThrottleLever.mapOffset(game) : 0), y, size, size);
+  // xếp bản đồ ngay dưới các bảng nhiệm vụ và mục tiêu.
+  function mapLayout(game, w, h, list) {
+    const gap = 7;
+    const column = document.getElementById('right-panels');
+    const c = column ? column.getBoundingClientRect() : null;
+    const offset = RS.ThrottleLever ? RS.ThrottleLever.mapOffset(game) : 0;
+    const width = c && c.width > 0 ? c.width : 170;
+    const x = c && c.width > 0 ? c.left : w - width - 12 - offset;
+    const y = c && c.height > 0 ? c.bottom + gap : 8;
+    const hasLocal = w >= 800 && h >= 500 && (list || targets(game)).length > 0;
+    const count = hasLocal ? 2 : 1;
+    const preferred = h >= 1000 ? 190 : h >= 850 ? 165 : 150;
+    const available = h - 8 - y - gap * (count - 1);
+    const mh = Math.max(40, Math.min(preferred, Math.floor(available / count)));
+    const local = hasLocal ? rect(x, y, width, mh) : null;
+    const main = rect(x, hasLocal ? y + mh + gap : y, width, mh);
+    return { local, main };
   }
+
+  function localMapRect(game, w, h) { return mapLayout(game, w, h).local; }
 
   function obstacles(game, w, h, showRulers) {
     const out = [];
-    for (const id of ['hud', 'missions', 'help', 'h-warnings', 'toast', 'landed', 'throttle-lever']) {
+    for (const id of ['hud', 'missions', 'h-target', 'help', 'h-warnings', 'toast', 'landed', 'throttle-lever']) {
       const el = document.getElementById(id);
       if (!el || el.classList.contains('hidden')) continue;
       const r = el.getBoundingClientRect();
       if (r.width > 0 && r.height > 0) out.push(rect(r.left - 3, r.top - 3, r.width + 6, r.height + 6));
     }
-    out.push(rect(w - 182 - (RS.ThrottleLever ? RS.ThrottleLever.mapOffset(game) : 0), h - 182, 170, 170));
-    const lm = targets(game).length ? localMapRect(game, w, h) : null;
-    if (lm) out.push(lm);
+    const maps = mapLayout(game, w, h);
+    out.push(maps.main);
+    if (maps.local) out.push(maps.local);
     if (showRulers && RS.Render && RS.Render.rulerRects) {
       for (const r of RS.Render.rulerRects) out.push(r);
     }
@@ -655,20 +663,22 @@
     ctx.fillRect(x - 1, y - 1, 2, 2);
   }
 
-  function drawMinimap(ctx, game, cx, cy, s, mx, my, size) {
+  function drawMinimap(ctx, game, cx, cy, s, mx, my, size, maps) {
     const list = targets(game);
     if (!list.length) return;
+    maps = maps || mapLayout(game, game._viewW || window.innerWidth, game._viewH || window.innerHeight, list);
+    const mr = maps.main;
     ctx.save();
-    ctx.beginPath(); ctx.rect(mx, my, size, size); ctx.clip();
+    ctx.beginPath(); ctx.rect(mr.x, mr.y + 17, mr.w, Math.max(0, mr.h - 17)); ctx.clip();
     for (const t of list) {
-      const x = clamp(cx + t.x * s, mx + 5, mx + size - 5);
-      const y = clamp(cy - t.y * s, my + 5, my + size - 5);
+      const x = clamp(cx + t.x * s, mr.x + 5, mr.x + mr.w - 5);
+      const y = clamp(cy - t.y * s, mr.y + 22, mr.y + mr.h - 5);
       diamond(ctx, x, y, t.color, t.secondary ? 3.5 : 4.5);
     }
     ctx.restore();
 
     // Bản đồ cục bộ giúp phân biệt tàu và mục tiêu gần nhau, vì bản đồ toàn hệ quá nhỏ.
-    const lr = localMapRect(game, game._viewW || window.innerWidth, game._viewH || window.innerHeight);
+    const lr = maps.local;
     if (!lr) return;
     const rk = game.rocket;
     let minX = 0, maxX = 0, minY = 0, maxY = 0;
@@ -678,14 +688,21 @@
       minY = Math.min(minY, y); maxY = Math.max(maxY, y);
     }
     const span = Math.max(1000, maxX - minX, maxY - minY) * 1.35;
-    const scale = size / span;
+    const head = 16;
+    const innerH = Math.max(1, lr.h - head);
+    const scale = Math.min(lr.w / Math.max(1000, maxX - minX), innerH / Math.max(1000, maxY - minY)) / 1.35;
+    const shownSpan = Math.min(lr.w, innerH) / scale;
     const ox = (minX + maxX) / 2, oy = (minY + maxY) / 2;
-    const px = (x) => lr.x + size / 2 + ((x - rk.x) - ox) * scale;
-    const py = (y) => lr.y + size / 2 - ((y - rk.y) - oy) * scale;
+    const px = (x) => lr.x + lr.w / 2 + ((x - rk.x) - ox) * scale;
+    const py = (y) => lr.y + head + innerH / 2 - ((y - rk.y) - oy) * scale;
+    function frame() {
+      ctx.beginPath();
+      if (ctx.roundRect) ctx.roundRect(lr.x + 0.5, lr.y + 0.5, lr.w - 1, lr.h - 1, 6);
+      else ctx.rect(lr.x, lr.y, lr.w, lr.h);
+    }
     ctx.save();
-    ctx.beginPath(); ctx.rect(lr.x, lr.y, size, size);
+    frame();
     ctx.fillStyle = 'rgb(8,12,28)'; ctx.fill();
-    ctx.strokeStyle = 'rgba(255,79,216,0.5)'; ctx.lineWidth = 1; ctx.stroke();
     ctx.clip();
     for (const b of game.bodies) {
       const bx = px(b.x), by = py(b.y);
@@ -725,16 +742,19 @@
     ctx.fillStyle = '#ffe066';
     ctx.beginPath(); ctx.arc(rx, ry, 3, 0, Math.PI * 2); ctx.fill();
 
-    ctx.fillStyle = 'rgba(5,8,20,0.75)'; ctx.fillRect(lr.x, lr.y, size, 17);
+    ctx.fillStyle = 'rgba(5,8,20,0.75)'; ctx.fillRect(lr.x, lr.y, lr.w, head);
     ctx.fillStyle = COLOR; ctx.font = 'bold 10px sans-serif';
     ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-    ctx.fillText('◆ Mục tiêu · ' + RS.fmtDist(span), lr.x + 5, lr.y + 9);
+    ctx.fillText('◆ Mục tiêu · ' + RS.fmtDist(shownSpan), lr.x + 6, lr.y + 8);
+    frame();
+    ctx.setLineDash([]);
+    ctx.strokeStyle = 'rgba(255,79,216,0.5)'; ctx.lineWidth = 1; ctx.stroke();
     ctx.restore();
   }
 
   RS.Guidance = {
     COLOR, targets, hudHTML, layout, draw, drawPaths, drawBodyArrows, drawMinimap,
-    overlap, localMapRect,
+    overlap, localMapRect, mapLayout,
     lastLayout: null,
   };
 })();

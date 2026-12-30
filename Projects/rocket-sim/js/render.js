@@ -793,25 +793,34 @@
   }
 
   function drawMinimap(ctx, game, w, h) {
-    const size = 170;
-    const mapOffset = RS.ThrottleLever ? RS.ThrottleLever.mapOffset(game) : 0;
-    const mx = w - size - 12 - mapOffset, my = h - size - 12;
+    const maps = RS.Guidance.mapLayout(game, w, h);
+    const R = maps.main;
+    const mx = R.x, my = R.y, mw = R.w, mh = R.h;
+    const size = Math.min(mw, mh);
     ctx.save();
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(mx + 0.5, my + 0.5, mw - 1, mh - 1, 6);
+    else ctx.rect(mx, my, mw, mh);
     ctx.fillStyle = 'rgb(8,12,28)';
-    ctx.strokeStyle = 'rgba(255,255,255,0.25)';
-    ctx.fillRect(mx, my, size, size);
-    ctx.strokeRect(mx, my, size, size);
+    ctx.strokeStyle = 'rgba(255,255,255,0.15)';
+    ctx.lineWidth = 1;
+    ctx.fill();
+    ctx.save(); ctx.clip();
     const bodies = game.bodies;
-    let ext = 0;
-    for (const b of bodies) if (b.orbit) ext = Math.max(ext, b.orbit.radius + b.radius);
-    ext = Math.max(ext, Math.hypot(game.rocket.x, game.rocket.y)) * 1.1;
-    const s = (size / 2) / ext;
-    const cx = mx + size / 2, cy = my + size / 2;
-    for (const b of bodies) {
-      if (b.orbit) {
-        ctx.strokeStyle = 'rgba(255,255,255,0.12)';
-        ctx.beginPath(); ctx.arc(cx, cy, b.orbit.radius * s, 0, Math.PI * 2); ctx.stroke();
-      }
+    let extX = 0, extY = 0;
+    for (const b of bodies) if (b.orbit) {
+      extX = Math.max(extX, b.orbit.radius + b.radius);
+      extY = Math.max(extY, b.orbit.radius + b.radius);
+    }
+    const ext = Math.max(extX, extY, Math.hypot(game.rocket.x, game.rocket.y)) * 1.1;
+    // Giữ nguyên tỉ lệ; thêm tiêu đề nhỏ ở góc trên.
+    const head = 16;
+    const s = Math.max(1, mh - head) / 2 / ext;
+    const cx = mx + mw / 2, cy = my + head + (mh - head) / 2;
+    // Cho phép toàn bộ hệ hiển thị trong vùng bản đồ, kể cả khi tiêu đề chiếm một phần.
+    for (const b of bodies) if (b.orbit) {
+      ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+      ctx.beginPath(); ctx.arc(cx, cy, b.orbit.radius * s, 0, Math.PI * 2); ctx.stroke();
     }
     for (const b of bodies) {
       ctx.fillStyle = b.color;
@@ -823,9 +832,18 @@
     // khung nhìn camera
     const vw = (w / game.cam.zoom) * s, vh = (h / game.cam.zoom) * s;
     ctx.strokeStyle = 'rgba(255,255,255,0.35)';
-    ctx.strokeRect(cx + game.cam.x * s - vw / 2, cy - game.cam.y * s - vh / 2, Math.min(vw, size), Math.min(vh, size));
+    ctx.strokeRect(cx + game.cam.x * s - vw / 2, cy - game.cam.y * s - vh / 2, Math.min(vw, mw), Math.min(vh, mh));
     ctx.restore();
-    RS.Guidance.drawMinimap(ctx, game, cx, cy, s, mx, my, size);
+    ctx.fillStyle = 'rgba(5,8,20,0.75)'; ctx.fillRect(mx + 2, my + 1, mw - 4, head);
+    ctx.fillStyle = '#8fb8ff'; ctx.font = 'bold 10px sans-serif';
+    ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    ctx.fillText('BẢN ĐỒ TOÀN HỆ', mx + 6, my + 1 + head / 2);
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(mx + 0.5, my + 0.5, mw - 1, mh - 1, 6);
+    else ctx.rect(mx, my, mw, mh);
+    ctx.strokeStyle = 'rgba(255,255,255,0.15)'; ctx.stroke();
+    ctx.restore();
+    RS.Guidance.drawMinimap(ctx, game, cx, cy, s, mx, my, size, maps);
   }
 
 
@@ -1064,7 +1082,7 @@
     const { step, spacing, divisions } = rulerScale(z);
 
     if (!rulerObstacles) {
-      rulerObstacles = ['hud', 'missions'].map((id) => document.getElementById(id)).filter(Boolean);
+      rulerObstacles = ['hud', 'missions', 'h-target'].map((id) => document.getElementById(id)).filter(Boolean);
     }
     const panels = [];
     for (const el of rulerObstacles) {
@@ -1075,7 +1093,11 @@
     const hHeight = 38;
     const hBottom = h - 10;
     const hTop = hBottom - hHeight;
-    const right = w - 170 - 12 - 12 - (RS.ThrottleLever ? RS.ThrottleLever.mapOffset(game) : 0); // bên trái bản đồ nhỏ
+    const maps = RS.Guidance.mapLayout(game, w, h);
+    let right = w - 12 - (RS.ThrottleLever ? RS.ThrottleLever.mapOffset(game) : 0);
+    for (const m of [maps.local, maps.main]) {
+      if (m && m.y + m.h + 26 > hTop) right = Math.min(right, m.x - 8);
+    }
     const vWidth = 80;
     const vBottom = hTop - 4;
 

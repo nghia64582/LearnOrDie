@@ -89,11 +89,12 @@
     box.innerHTML = RS.Missions.list.map((d) => {
       const pr = prog[d.id] || {};
       const stars = '★★★'.slice(0, pr.stars || 0) + '☆☆☆'.slice(0, 3 - (pr.stars || 0));
+      const best = Number.isFinite(pr.bestScore) ? '<span class="best-score">' + RS.fmtScore(pr.bestScore) + ' / ' + RS.fmtNum(10) + '</span>' : '';
       const dl = d.difficulty === 'Dễ' ? 1 : d.difficulty === 'Khó' ? 3 : 2;
       return '<button class="card' + (d.campaign ? ' campaign' : '') + '" data-id="' + d.id + '">' +
         '<div class="cname">' + d.icon + ' ' + d.name + (pr.done ? ' ✔' : pr.stars ? ' ◐' : '') + '</div>' +
         '<div class="cdesc">' + d.desc + '</div>' +
-        '<div class="cmeta"><span class="diff-' + dl + '">' + d.difficulty + '</span><span class="stars">' + stars + '</span></div>' +
+        '<div class="cmeta"><span class="diff-' + dl + '">' + d.difficulty + '</span><span class="menu-score"><span class="stars">' + stars + '</span>' + best + '</span></div>' +
         '</button>';
     }).join('');
     box.querySelectorAll('.card').forEach((el) => el.addEventListener('click', () => startMission(el.dataset.id)));
@@ -188,6 +189,7 @@
         crashAnchor = { body: b, x: rk.x - b.x, y: rk.y - b.y };
         document.getElementById('crash-reason').textContent = ev.text;
         document.getElementById('crash-stars').textContent = '';
+        showFailureScore();
         document.querySelector('#crash h1').textContent = game.rocket.def && game.rocket.def.type === 'missile' ? '💥 Tên lửa đã nổ' : '💥 Tàu đã bị phá hủy';
         game.crashDelay = C.explosion.overlayDelay;
         if (game.crashDelay <= 0) show('crash');
@@ -416,6 +418,8 @@
         game.state = 'crashed';
         document.getElementById('crash-reason').textContent = res.text;
         document.getElementById('crash-stars').textContent = '';
+        document.querySelector('#crash h1').textContent = '💥 Nhiệm vụ thất bại';
+        showFailureScore();
         game.crashDelay = 0.6;
       } else showResult(res);
     }
@@ -476,9 +480,15 @@
 
   function starStr(n) { return '★★★'.slice(0, n || 0) + '☆☆☆'.slice(0, 3 - (n || 0)); }
 
+  function showFailureScore() {
+    const res = game.mission && game.mission.result;
+    document.getElementById('crash-score').innerHTML = RS.Scoring.html(res && res.fail ? res.score : null);
+  }
+
   function showResult(res) {
     if (!res) return;
     game.state = 'success';
+    document.getElementById('result-score').innerHTML = RS.Scoring.html(res.score);
     document.getElementById('result-title').textContent = res.partial ? '◐ Thành công một phần' : '🎉 Hoàn thành nhiệm vụ';
     document.getElementById('result-text').textContent = res.text || '';
     document.getElementById('result-stars').textContent = starStr(res.stars);

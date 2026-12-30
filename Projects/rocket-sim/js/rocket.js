@@ -260,7 +260,7 @@
       // Tên lửa tấn công: chạm đâu cũng nổ.
       if (VC.type === 'missile') {
         RS.Rocket.explode(rk, 'Tên lửa chạm ' + (water ? 'mặt biển' : 'bề mặt') + ' ở ' + RS.fmtSpeed(speed),
-          { body: b.id, speed, water, angle: a, missile: true });
+          { body: b.id, speed, tilt, water, angle: a, missile: true });
         return;
       }
 
@@ -280,7 +280,7 @@
       if (rk.structure <= 0) explode = true;
       if (explode) {
         RS.Rocket.explode(rk, (reason ? reason + ' (' + b.name + ', ' : 'Va chạm với ' + b.name + ' ở ') + RS.fmtSpeed(speed) + (reason ? ')' : ''),
-          { body: b.id, speed, water, angle: a });
+          { body: b.id, speed, tilt, water, angle: a });
         return;
       }
       rk.landed = true;

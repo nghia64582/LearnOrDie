@@ -42,44 +42,19 @@
 
     down(...codes) { return codes.some((c) => RS.Input.keys.has(c)); },
 
-    // Tính hệ số b sao cho đi hết khoảng 0–100% trong đúng thời gian cấu hình.
-    throttleCurve: null,
-
-    changeThrottle(value, dt, direction) {
-      const cfg = RS.CONFIG.throttleControl;
-      const a = cfg.minRate, total = cfg.fullTravelTime;
-      if (!RS.Input.throttleCurve || RS.Input.throttleCurve.a !== a || RS.Input.throttleCurve.total !== total) {
-        let lo = 0, hi = 1;
-        while ((a / hi) * Math.expm1(total * hi) < 100) hi *= 2;
-        if ((a * total) >= 100) hi = lo = 0;
-        else {
-          for (let i = 0; i < 80; i++) {
-            const mid = (lo + hi) / 2;
-            if ((a / mid) * Math.expm1(total * mid) < 100) lo = mid;
-            else hi = mid;
-          }
-        }
-        RS.Input.throttleCurve = { a, total, b: (lo + hi) / 2 };
-      }
-      const b = RS.Input.throttleCurve.b;
-      const v = Math.max(0, Math.min(1, value));
-      const t = Math.max(0, dt);
-      const T = v * 100;
-      if (b < 1e-9) return Math.max(0, Math.min(1, (T + direction * a * t) / 100));
-      const k = a / b;
-      const next = (T + k) * Math.exp(direction * b * t) - k;
-      if (next >= 100 - 1e-9) return 1;
-      if (next <= 1e-9) return 0;
-      return next / 100;
+    // Di chuyển đều theo vị trí cần gạt p; ga = p².
+    changeLever(value, dt, direction) {
+      const p = Math.sqrt(Math.max(0, Math.min(1, value)));
+      const next = Math.max(0, Math.min(1, p + direction * dt / RS.CONFIG.throttleControl.fullTravelTime));
+      return next * next;
     },
 
-    // Điều khiển liên tục: gọi mỗi khung hình với dt thực, không phụ thuộc tua thời gian.
     applyContinuous(rk, dt, throttleDt) {
       if (!rk || rk.crashed) return;
       const RC = rk.def || RS.CONFIG.rocket;
       const td = throttleDt === undefined ? dt : throttleDt;
-      if (RS.Input.down('KeyW', 'ShiftLeft', 'ShiftRight')) rk.throttle = RS.Input.changeThrottle(rk.throttle, td, 1);
-      if (RS.Input.down('KeyS')) rk.throttle = RS.Input.changeThrottle(rk.throttle, td, -1);
+      if (RS.Input.down('KeyW', 'ShiftLeft', 'ShiftRight')) rk.throttle = RS.Input.changeLever(rk.throttle, td, 1);
+      if (RS.Input.down('KeyS')) rk.throttle = RS.Input.changeLever(rk.throttle, td, -1);
       let rot = 0;
       if (RS.Input.down('KeyA', 'ArrowLeft')) rot += 1;
       if (RS.Input.down('KeyD', 'ArrowRight')) rot -= 1;

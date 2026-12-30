@@ -6,13 +6,15 @@
   let game = null, root = null, canvas = null, ctx = null;
   let hovered = false, dragging = false, pointerId = null, dragOffset = 0;
   let W = 220, H = 450, dpr = 1, top = 70, bottom = 400;
-  let shownRocket = null, shownMax = 0, accelStep = 0, hoverShown = null;
+  let shownRocket = null, shownMax = 0, hoverShown = null;
   let ticks = new Map();
   let info = null;
 
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const cxOf = () => Math.round(W * 0.43);
-  const yOf = (v) => bottom - clamp(v, 0, 1) * (bottom - top);
+  // Thang bình phương: mở rộng vùng ga thấp. T = 100 * p² (%).
+  const positionOf = (v) => Math.sqrt(clamp(v, 0, 1));
+  const yOf = (v) => bottom - positionOf(v) * (bottom - top);
 
   function playable() {
     return game && game.state === 'playing' && game.rocket && !game.rocket.crashed;
@@ -39,7 +41,8 @@
     if (!playable()) { stopDrag(); return; }
     const r = canvas.getBoundingClientRect();
     const y = e.clientY - r.top - dragOffset;
-    game.rocket.throttle = clamp((bottom - y) / (bottom - top), 0, 1);
+    const p = clamp((bottom - y) / (bottom - top), 0, 1);
+    game.rocket.throttle = p * p;
   }
 
   function init(g) {
@@ -136,9 +139,10 @@
     canvas.style.height = h + 'px';
     top = H < 300 ? 57 : 68;
     bottom = H - 65;
-    if (missions) {
-      const zoom = parseFloat(getComputedStyle(missions).zoom) || 1;
-      missions.style.right = ((w + 20) / zoom) + 'px';
+    const column = document.getElementById('right-panels');
+    if (column) {
+      const zoom = parseFloat(getComputedStyle(column).zoom) || 1;
+      column.style.right = ((w + 10 + 7) / zoom) + 'px';
     }
     if (help) {
       const mrect = missions ? missions.getBoundingClientRect() : null;
@@ -170,24 +174,35 @@
     ctx.fillText(s, x, y);
   }
 
-  function niceSteps(max) {
-    const out = [];
-    const baseExp = Math.floor(Math.log10(Math.max(max, 0.1)));
-    for (let e = -1; e <= baseExp + 1; e++) {
-      for (const m of [1, 2, 5]) out.push(Number((m * Math.pow(10, e)).toFixed(1)));
+  // Chọn nhãn gia tốc tròn theo nhiều bậc, ưu tiên các giá trị dễ đọc.
+  function accelerationTicks(max, len) {
+    const candidates = [];
+    function add(v) {
+      v = Number(v.toFixed(1));
+      if (v >= 0.1 && v <= max + 1e-9 && !candidates.includes(v)) candidates.push(v);
     }
-    return out.filter((v, i, a) => v >= 0.1 && a.indexOf(v) === i);
+    const topExp = Math.ceil(Math.log10(Math.max(1, max)));
+    for (let e = topExp; e >= 0; e--) for (const m of [1, 5, 2]) add(m * Math.pow(10, e));
+    add(0.5);
+    for (let e = topExp; e >= 0; e--) for (const m of [15, 30, 40, 3, 4, 7]) add(m * Math.pow(10, e));
+    for (const v of [3, 0.2, 0.3, 0.7, 1.5, 0.1]) add(v);
+    const chosen = [0];
+    for (const v of candidates) {
+      const y = positionOf(v / max) * len;
+      if (chosen.every((c) => Math.abs(positionOf(c / max) * len - y) >= 17)) chosen.push(v);
+    }
+    return chosen.sort((a, b) => a - b);
   }
 
-  function chooseStep(max, len) {
-    const limit = Math.max(2, Math.floor(len / 32));
-    const steps = niceSteps(max);
-    if (accelStep > 0) {
-      const count = Math.floor(max / accelStep + 1e-9);
-      if (count <= limit && count >= Math.max(1, Math.floor(limit * 0.4))) return accelStep;
+  function percentLabels(len) {
+    const priority = [0, 100, 5, 10, 50, 20, 2, 1, 30, 70, 15, 40, 60, 80, 90];
+    const chosen = [];
+    const spacing = len < 240 ? 13 : 12.5;
+    for (const v of priority) {
+      const y = Math.sqrt(v / 100) * len;
+      if (chosen.every((c) => Math.abs(Math.sqrt(c / 100) * len - y) >= spacing)) chosen.push(v);
     }
-    for (const s of steps) if (Math.floor(max / s + 1e-9) <= limit) return s;
-    return steps[steps.length - 1];
+    return chosen.sort((a, b) => a - b);
   }
 
   function calculate(g) {
@@ -223,7 +238,6 @@
     if (reset) {
       shownRocket = g.rocket;
       shownMax = info.maxAccel;
-      accelStep = 0;
       hoverShown = null;
       ticks = new Map();
       if (dragging) stopDrag();
@@ -235,10 +249,7 @@
     const len = bottom - top;
     const desired = new Set();
     if (shownMax > 0 && Number.isFinite(shownMax)) {
-      accelStep = chooseStep(shownMax, len);
-      for (let i = 0; i * accelStep <= shownMax + 1e-9 && i < 100; i++) {
-        desired.add(Number((i * accelStep).toFixed(1)));
-      }
+      for (const v of accelerationTicks(shownMax, len)) desired.add(v);
     }
     for (const v of desired) if (!ticks.has(v)) ticks.set(v, reset ? 1 : 0);
     for (const [v, a] of ticks) {
@@ -316,20 +327,40 @@
     const hy = yOf(hoverShown);
     const showHoverMark = hoverShown !== null;
 
-    // Thang phần trăm bên trái.
-    const skipAlt = (bottom - top) / 10 < 23;
-    for (let i = 0; i <= 20; i++) {
-      const major = i % 2 === 0;
-      const y = yOf(i / 20);
+    // Thang phần trăm bên trái: nhãn và vạch đều đặt theo p = căn bậc hai(T).
+    const len = bottom - top;
+    const labels = percentLabels(len);
+    const labelSet = new Set(labels);
+    const markSet = new Set(labels);
+    const majorCandidates = [0, 1, 2, 5, 10, 15, 20, 30, 40, 50, 60, 70, 80, 90, 100];
+    const drawn = labels.slice();
+    for (const v of majorCandidates) {
+      if (markSet.has(v)) continue;
+      if (drawn.every((c) => Math.abs(yOf(c / 100) - yOf(v / 100)) >= 4)) {
+        markSet.add(v); drawn.push(v);
+      }
+    }
+    const minor = [];
+    for (const v of [0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.5,
+      3, 4, 6, 7, 8, 9, 11, 12, 13, 14, 16, 17, 18, 19,
+      22, 25, 28, 32, 35, 38, 45, 55, 65, 75, 85, 95]) {
+      if (drawn.every((c) => Math.abs(yOf(c / 100) - yOf(v / 100)) >= 6)) {
+        minor.push(v); drawn.push(v);
+      }
+    }
+    for (const v of minor.concat([...markSet])) {
+      const major = markSet.has(v);
+      const y = yOf(v / 100);
       ctx.strokeStyle = major ? '#c5cede' : '#73809a';
       ctx.lineWidth = major ? 1.4 : 1;
       ctx.beginPath();
       ctx.moveTo(cx - 20, y); ctx.lineTo(cx - 20 - (major ? 11 : 6), y);
       ctx.stroke();
-      if (major && (!skipAlt || i % 4 === 0)) {
-        text(RS.fmtNum(i * 5), leftLabel, y, 'right', i / 20 <= info.command + 1e-9 ? '#e6e9f0' : '#aab3c5', 11);
+      if (labelSet.has(v)) {
+        text(RS.fmtNum(v), leftLabel, y, 'right', v / 100 <= info.command + 1e-9 ? '#e6e9f0' : '#aab3c5', 11);
       }
     }
+    info.percentLabels = labels.map((v) => ({ value: v, y: yOf(v / 100) }));
 
     // Thang gia tốc bên phải: các giá trị tròn đặt đúng vị trí tương ứng.
     const accelLabels = [];

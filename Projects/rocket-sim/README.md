@@ -38,22 +38,22 @@ python -m http.server 8000
 | **R** | Chơi lại |
 | **H** | Ẩn/hiện bảng hướng dẫn |
 
-Giữ **W** hoặc **S** để thay đổi ga mượt theo mức ga hiện tại, áp dụng cho mọi phương tiện. Ga thay đổi chậm khi mức ga thấp để dễ chỉnh tinh, và nhanh dần khi mức ga cao. Đi từ **0% lên 100% mất 4 giây**; đi từ **100% về 0% cũng mất 4 giây**.
+Giữ **W**, **Shift** hoặc **S** để di chuyển cần gạt với tốc độ đều: 25% chiều dài cần gạt mỗi giây. Vị trí cần gạt **p** đi từ 0 (dưới cùng) đến 1 (trên cùng), còn mức ga là **T = 100 × p² %**. Vì vậy, khi nhấn phím, mức ga thay đổi chậm ở vùng thấp và nhanh hơn ở vùng cao. Đi từ **0% lên 100% mất 4 giây**; đi từ **100% về 0% cũng mất 4 giây**.
 
-| Mức ga hiện tại | Tốc độ tăng/giảm gần đúng |
-|---|---|
-| 0% | 10%/s |
-| 25% | 20%/s |
-| 50% | 30%/s |
-| 75% | 40%/s |
-| 100% | 50%/s |
+| Mức ga hiện tại | Vị trí cần gạt | Tốc độ tăng/giảm gần đúng |
+|---|---|---|
+| 0% | 0% | 0%/s |
+| 5% | 22.4% | 11.2%/s |
+| 25% | 50% | 25%/s |
+| 100% | 100% | 50%/s |
 
-Tốc độ thay đổi là |dT/dt| = a + b·T, với T là mức ga tính bằng %, a = 10%/s và b ≈ 0.4/s. Điều khiển dùng thời gian thực, không phụ thuộc tốc độ tua thời gian. Thả phím để giữ nguyên mức ga; HUD hiển thị ga với tối đa 1 chữ số thập phân. Có thể chỉnh tốc độ ban đầu và thời gian đi hết khoảng ga trong `throttleControl` của `js/config.js`.
+Điều khiển dùng thời gian thực, không phụ thuộc tốc độ tua thời gian. Thả phím để giữ nguyên mức ga; HUD hiển thị ga với tối đa 1 chữ số thập phân. Có thể chỉnh thời gian đi hết khoảng ga trong `throttleControl.fullTravelTime` của `js/config.js`.
 
 ### Cần gạt điều khiển ga
 
 Cần gạt nằm ở mép phải màn hình; bảng nhiệm vụ và bản đồ nhỏ được dịch sang trái để không che cần gạt. Kéo tay nắm hoặc bấm trực tiếp vào rãnh bằng chuột. Cần gạt hiển thị mờ khi chuột ở ngoài và rõ lên khi đưa chuột tới hoặc đang kéo. Phím **W** / **Shift**, **S**, **Z** và **X** cũng di chuyển cần gạt này.
 
+- Phần dưới của cần gạt được nới rộng để dễ chỉnh ga thấp: **T = 100 × p² %**. Mức 5% nằm ở khoảng 22.4% chiều dài, 10% ở khoảng 31.6%, 25% ở giữa và 100% ở trên cùng.
 - Thang bên trái là phần trăm công suất (0–100%). Thang bên phải là gia tốc do lực đẩy theo khối lượng hiện tại, tính bằng m/s²; giá trị thay đổi khi tàu tiêu thụ nhiên liệu hoặc tách tầng.
 - Vạch xanh **Cân bằng 1g** cho biết mức ga để lực đẩy bằng trọng lượng của tàu theo trọng lực tại vị trí hiện tại của thiên thể chi phối. Nếu không thể giữ cân bằng, cần gạt báo đỏ **Không đủ lực**.
 - Lực đẩy thực tế (vạch cam) tăng hoặc giảm dần tới mức lệnh, đạt khoảng 95% sau 1 giây. **X** đưa cần gạt về 0% và tắt lực đẩy ngay lập tức. Hết nhiên liệu thì lực đẩy bằng 0.
@@ -81,14 +81,14 @@ Khi tên lửa va chạm mạnh với bề mặt sẽ có **hiệu ứng nổ**:
 
 ## 4. Nhiệm vụ
 
-Màn hình bắt đầu có **bảng chọn nhiệm vụ**. Mỗi thẻ ghi tên, mô tả, độ khó và số sao tốt nhất (lưu trong trình duyệt bằng localStorage; nếu trình duyệt chặn thì game vẫn chạy). Khi tạm dừng, hoàn thành hoặc thất bại, có nút **Chơi lại nhiệm vụ** và **Chọn nhiệm vụ khác**.
+Màn hình bắt đầu có **bảng chọn nhiệm vụ**. Mỗi thẻ ghi tên, mô tả, độ khó, điểm cao nhất trên thang 10 và số sao (lưu trong trình duyệt bằng localStorage; nếu trình duyệt chặn thì game vẫn chạy). Khi tạm dừng, hoàn thành hoặc thất bại, có nút **Chơi lại nhiệm vụ** và **Chọn nhiệm vụ khác**.
 
 | Nhiệm vụ | Cách chơi |
 |---|---|
 | 🚀 Chiến dịch | Chuỗi cũ: bay qua 10 km → vào quỹ đạo Trái Đất → hạ cánh Mặt Trăng → hạ cánh Sao Hỏa → quay về Trái Đất. |
 | 📈 Vượt 10 km | Phóng từ bệ và bay lên qua 10 km. |
 | 🛰 Vào quỹ đạo Trái Đất | Đưa Pe và độ cao lên trên 12 km. |
-| 🛬 Hạ cánh khẩn cấp – Trái Đất | Tàu đổ bộ đang rơi từ ~3.2 km với ít nhiên liệu. Hãm lại và đáp êm lên bãi đáp vạch vàng. Đáp êm ngoài bãi = thành công một phần (1 sao). |
+| 🛬 Hạ cánh khẩn cấp – Trái Đất | Tàu đổ bộ đang rơi từ ~3.2 km với ít nhiên liệu. Hãm lại và đáp êm lên bãi đáp vạch vàng. Đáp êm ngoài bãi = thành công một phần. |
 | 🛬 Hạ cánh khẩn cấp – Mặt Trăng | Như trên, không có khí quyển nên phải hãm bằng động cơ (suicide burn). |
 | 🛬 Hạ cánh khẩn cấp – Sao Hỏa | Như trên, khí quyển mỏng. |
 | 🎯 Tấn công mục tiêu cố định | Tên lửa tấn công trên bệ. Chọn góc nghiêng bằng A/D, bấm Z phóng, chỉnh ga bằng W/S hoặc cắt bằng X. Trúng boong-ke trong vòng 80 m là thắng. Vòng tròn đỏ trên đường dự đoán là điểm rơi dự đoán (chỉ tính trọng lực). |
@@ -101,7 +101,50 @@ Màn hình bắt đầu có **bảng chọn nhiệm vụ**. Mỗi thẻ ghi tên
 | 📦 Đưa hàng lên quỹ đạo Mặt Trăng | Từ Trái Đất, vào quỹ đạo kín quanh Mặt Trăng với Pe > 3 km. |
 | 🌑 Hạ cánh từ quỹ đạo Mặt Trăng | Tàu đổ bộ trên quỹ đạo thấp quanh Mặt Trăng, hạ cánh an toàn trên mặt đất. |
 
-Sao: 3 sao khi làm tốt (đáp thật êm, sai số nhỏ, còn nhiều nhiên liệu), 2 sao khi hoàn thành, 1 sao khi thành công một phần.
+### Chấm điểm theo thang 10
+
+Khi kết thúc nhiệm vụ, màn hình kết quả hiển thị điểm từng yếu tố (0–10, một chữ số thập phân), trọng số và **điểm tổng /10**. Điểm tổng là trung bình có trọng số của các yếu tố áp dụng cho nhiệm vụ; các yếu tố không áp dụng được bỏ đi và trọng số được chia lại.
+
+Với mỗi yếu tố, **10 điểm** khi đạt hoặc tốt hơn mức lý tưởng, giảm dần về **0 điểm** tại giới hạn. Đặt **u = (giá trị − lý tưởng) / (giới hạn − lý tưởng)**, giới hạn u trong [0, 1]; điểm = **10 × (1 − u²(3 − 2u))**. Đường cong này liên tục và không có mức giảm đột ngột.
+
+| Nhiệm vụ | Điểm và trọng số |
+|---|---|
+| Hạ cánh tự do, chiến dịch | Nhiên liệu 25%, thời gian 15%, tốc độ chạm đất 35%, độ nghiêng 25% |
+| Hạ cánh khẩn cấp, nhảy giữa hai bệ | Nhiên liệu 20%, thời gian 15%, tốc độ chạm đất 25%, độ nghiêng 20%, khoảng cách tới bãi đáp 20% |
+| Các nhiệm vụ quỹ đạo | Nhiên liệu 25%, thời gian 15%, sai số Pe 30%, sai số Ap 30% |
+| Tấn công, đánh chặn | Nhiên liệu 25%, thời gian 15%, độ chính xác 45%, tốc độ va chạm 15% |
+| Ghép nối | Nhiên liệu 25%, thời gian 15%, khoảng cách tới trạm 30%, vận tốc tương đối 30% |
+| Vượt 10 km | Nhiên liệu 25%, thời gian 15%, độ bền tàu 40% |
+
+- Nhiên liệu chỉ tính lượng đã đốt, không tính nhiên liệu còn lại trong tầng đã tách. Thời gian là thời gian mô phỏng.
+- Hạ cánh: tốc độ ≤ 2 m/s được 10 điểm, 35 m/s được 0 điểm; độ nghiêng so với bề mặt ≤ 5° được 10 điểm, 60° được 0 điểm. Chiến dịch tính trung bình các lần hạ cánh hoàn thành từng chặng.
+- Bãi đáp: trong phạm vi bãi (nửa chiều rộng + 6 m) được 10 điểm, cách tâm từ 300 m trở lên được 0 điểm.
+- Quỹ đạo: so sánh Pe và Ap với quỹ đạo mục tiêu. Quỹ đạo Trái Đất cơ bản: mục tiêu 20 km, sai số ≤ 5 km được 10 điểm và ≥ 40 km được 0 điểm. Quỹ đạo chính xác: mục tiêu 30 km, sai số 0.5 km → 4 km. Quỹ đạo Mặt Trăng: mục tiêu 10 km, sai số 5 km → 50 km.
+- **Va chạm:** tốc độ va chạm ≥ 150 m/s được 10 điểm, ≤ 20 m/s được 0 điểm. Với mục tiêu trên không, tính vận tốc tương đối so với mục tiêu. Độ chính xác được 10 điểm nếu sai số ≤ 20% bán kính trúng mục tiêu, 0 điểm nếu sai số ≥ 125% bán kính đó.
+- Ghép nối: khoảng cách ≤ 40 m được 10 điểm, ≥ 200 m được 0 điểm; vận tốc tương đối ≤ 1 m/s được 10 điểm, ≥ 6 m/s được 0 điểm.
+- Vượt 10 km: độ bền 100% được 10 điểm, giảm về 0 điểm khi độ bền còn 0%.
+
+| Nhiệm vụ | Nhiên liệu: 10 → 0 điểm | Thời gian: 10 → 0 điểm |
+|---|---|---|
+| Chiến dịch | 14000 → 20500 kg | 3 → 8 giờ |
+| Vượt 10 km | 5000 → 14000 kg | 45 → 150 giây |
+| Vào quỹ đạo Trái Đất | 9500 → 18000 kg | 150 → 480 giây |
+| Hạ cánh khẩn cấp – Trái Đất | 200 → 720 kg | 45 → 150 giây |
+| Hạ cánh khẩn cấp – Mặt Trăng | 120 → 800 kg | 70 → 200 giây |
+| Hạ cánh khẩn cấp – Sao Hỏa | 200 → 800 kg | 50 → 160 giây |
+| Tấn công mục tiêu cố định | 35 → 110 kg | 40 → 120 giây |
+| Tấn công mục tiêu di động | 30 → 110 kg | 25 → 100 giây |
+| Hạ máy bay địch | 40 → 110 kg | 30 → 100 giây |
+| Đánh chặn | 120 → 300 kg | 45 → 120 giây |
+| Quỹ đạo chính xác 30 km | 10000 → 18500 kg | 170 → 540 giây |
+| Ghép nối trạm vũ trụ | 150 → 1500 kg | 120 → 600 giây |
+| Nhảy giữa hai bệ Mặt Trăng | 150 → 960 kg | 70 → 200 giây |
+| Đưa hàng lên quỹ đạo Mặt Trăng | 14000 → 20500 kg | 45 → 120 phút |
+| Hạ cánh từ quỹ đạo Mặt Trăng | 150 → 1280 kg | 120 → 360 giây |
+
+Xếp loại: từ **8.5** điểm là **Xuất sắc** (3 sao), từ **6.5** là **Tốt** (2 sao), từ **4** là **Đạt** (1 sao), dưới **4** là **Yếu** (1 sao nếu vẫn hoàn thành). Thất bại hoặc tàu bị phá hủy: **0 điểm**, kèm lý do và bảng tham khảo màu xám.
+
+Điểm cao nhất của mỗi nhiệm vụ được lưu bằng localStorage và hiển thị trên bảng chọn nhiệm vụ. Tiến trình cũ vẫn được giữ; màn hình chọn nhiệm vụ tiếp tục hiển thị sao cũ cho đến khi có điểm mới theo thang 10. Các mốc chấm điểm nằm trong `js/scoring.js`.
 
 Điều khiển tên lửa tấn công giống tên lửa thường, chỉ khác là không tách tầng và xoay nhanh hơn.
 
@@ -127,6 +170,8 @@ Bề mặt các thiên thể có địa hình thủ tục (cố định theo see
 ## 5. HUD
 
 Tốc độ (so với thiên thể chi phối), vận tốc dọc / ngang, độ cao, vị trí (x, y), thiên thể chi phối, hướng mũi (0° = thẳng lên), ga, nhiên liệu tầng hiện tại và tổng, cấu trúc, tầng hiện tại, khối lượng, TWR, lực G, nhiệt, điểm gần nhất (Pe) / điểm xa nhất (Ap) so với bề mặt thiên thể chi phối, mức tua, thời gian mô phỏng, nhiệm vụ hiện tại và các cảnh báo.
+
+Bên trái cần gạt là một cột gọn gồm bảng nhiệm vụ, bảng mục tiêu, bản đồ cục bộ và bản đồ toàn hệ; các bảng cùng chiều rộng và cách nhau 7 px.
 
 Thước tỉ lệ mặc định hiển thị ở mép dưới (Ox) và mép trái (Oy). Mỗi vạch chính cách nhau 1, 2 hoặc 5 × 10ⁿ mét, tự đổi đơn vị giữa m và km theo mức zoom, và có các vạch phụ chia nhỏ. Khoảng cách được tính từ điểm 0 của mỗi thước. Nhãn **Màn hình** cho biết chiều rộng và chiều cao của toàn bộ vùng nhìn thấy. Bấm **G** để ẩn hoặc hiện thước.
 
@@ -165,6 +210,7 @@ rocket-sim/
     ├── planets.js   thiên thể, quỹ đạo, khí quyển
     ├── physics.js   trọng lực, thông số quỹ đạo
     ├── rocket.js    tên lửa, lực đẩy, tách tầng, va chạm, dự đoán quỹ đạo
+    ├── scoring.js   chấm điểm nhiệm vụ theo thang 10
     ├── missions.js  danh mục nhiệm vụ, điều kiện thắng/thua, lưu tiến trình
     ├── guidance.js  chỉ dẫn tới mục tiêu nhiệm vụ
     ├── timemarkers.js mốc thời gian trên quỹ đạo dự đoán

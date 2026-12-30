@@ -8,9 +8,8 @@
     G: 1.0,                 // Hằng số hấp dẫn (đã gộp vào khối lượng hành tinh: mu = G * mass)
     dt: 1 / 120,            // Bước vật lý cố định (s)
     maxStepsPerFrame: 1500, // Giới hạn số bước vật lý mỗi khung hình (tránh treo máy khi tua 1000x)
-    // Tốc độ thay đổi ga khi giữ W/S: |dT/dt| = a + b·T (T tính bằng %), theo thời gian thực.
+    // W/S di chuyển cần gạt đều theo vị trí p, theo thời gian thực; ga = p².
     throttleControl: {
-      minRate: 10,          // %/s khi ga ở 0%
       fullTravelTime: 4.0,  // giây để đi hết 0% → 100% hoặc 100% → 0%
       responseTime: 0.3,    // hằng số thời gian động cơ (giây mô phỏng)
     },

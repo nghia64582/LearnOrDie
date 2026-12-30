@@ -48,6 +48,12 @@
   // Góc tính bằng độ.
   RS.fmtAngle = function (deg) { return unit(deg, '°'); };
 
+  // Điểm luôn hiển thị với 1 chữ số thập phân.
+  RS.fmtScore = function (v) {
+    if (!valid(v)) return '—';
+    return round1(v).toFixed(1);
+  };
+
   // Phần trăm tính trên thang 0–100.
   RS.fmtPct = function (pct) { return unit(pct, '%'); };
 

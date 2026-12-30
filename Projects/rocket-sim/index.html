@@ -41,14 +41,18 @@
   </div>
 
   <!-- HUD phải: nhiệm vụ -->
-  <div id="missions" class="panel">
-    <div class="title">NHIỆM VỤ</div>
-    <div id="h-mission-name" class="mname"></div>
-    <div id="h-mission" class="objective"></div>
-    <div id="h-missioninfo"></div>
-    <div id="h-target" class="hidden"></div>
-    <ol id="h-missionlist"></ol>
-    <button id="btn-help" class="small">Hướng dẫn (H)</button>
+  <div id="right-panels">
+    <div id="missions" class="panel">
+      <div class="mission-head">
+        <div class="title">NHIỆM VỤ</div>
+        <button id="btn-help" class="small">Hướng dẫn (H)</button>
+      </div>
+      <div id="h-mission-name" class="mname"></div>
+      <div id="h-mission" class="objective"></div>
+      <div id="h-missioninfo"></div>
+      <ol id="h-missionlist"></ol>
+    </div>
+    <div id="h-target" class="panel hidden"></div>
   </div>
 
   <div id="throttle-lever" class="hidden" role="group" aria-label="Cần gạt điều khiển ga">
@@ -79,8 +83,8 @@
       <tr><td>H</td><td>Ẩn/hiện bảng này</td></tr>
     </table>
     <p style="font-size:12px;line-height:1.4;margin:8px 0 0">Giữ phím 4 giây để tăng từ 0% lên 100% hoặc giảm từ 100% về 0%.<br>
-    Ga thay đổi chậm khi mức ga thấp (10%/s) và nhanh dần khi mức ga cao (đến khoảng 50%/s).<br><br>
-    Kéo cần ga bên phải hoặc bấm vào rãnh để đặt mức ga. Cần ga hiển thị mờ và rõ lên khi đưa chuột tới. Vạch cam là lực đẩy thực tế: động cơ cần khoảng 1 giây để đạt mức lệnh. Vạch xanh là mức ga cân bằng với trọng lực tại vị trí hiện tại.</p>
+    Bàn phím di chuyển cần gạt đều; mức ga thay đổi chậm ở vùng thấp và nhanh hơn ở vùng cao.<br><br>
+    Kéo cần ga bên phải hoặc bấm vào rãnh để đặt mức ga. Thang ga không đều: phần dưới được nới rộng để dễ chỉnh ga thấp (giữa cần gạt là 25%). Cần ga hiển thị mờ và rõ lên khi đưa chuột tới. Vạch cam là lực đẩy thực tế: động cơ cần khoảng 1 giây để đạt mức lệnh. Vạch xanh là mức ga cân bằng với trọng lực tại vị trí hiện tại.</p>
   </div>
 
   <!-- Màn hình bắt đầu: chọn nhiệm vụ -->
@@ -104,20 +108,22 @@
   </div>
 
   <div id="crash" class="overlay hidden">
-    <div class="box">
+    <div class="box scored">
       <h1>💥 Tên lửa đã nổ</h1>
       <p id="crash-reason"></p>
       <div id="crash-stars" class="stars"></div>
+      <div id="crash-score"></div>
       <button id="btn-restart">Chơi lại nhiệm vụ (R)</button>
       <button id="btn-crash-menu" class="secondary">Chọn nhiệm vụ khác</button>
     </div>
   </div>
 
   <div id="result" class="overlay hidden">
-    <div class="box">
+    <div class="box scored">
       <h1 id="result-title">🎉 Hoàn thành</h1>
       <p id="result-text"></p>
       <div id="result-stars" class="stars"></div>
+      <div id="result-score"></div>
       <button id="btn-result-restart">Chơi lại nhiệm vụ (R)</button>
       <button id="btn-result-menu" class="secondary">Chọn nhiệm vụ khác</button>
     </div>
@@ -129,6 +135,7 @@
   <script src="js/planets.js"></script>
   <script src="js/physics.js"></script>
   <script src="js/rocket.js"></script>
+  <script src="js/scoring.js"></script>
   <script src="js/missions.js"></script>
   <script src="js/guidance.js"></script>
   <script src="js/input.js"></script>

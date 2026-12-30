@@ -462,8 +462,19 @@
     record(id, res) {
       const p = RS.Missions.progress;
       const old = p[id] || { stars: 0, done: false };
-      const stars = Math.max(old.stars || 0, res.stars || 0);
+      const hasScore = res.score && Number.isFinite(res.score.total);
+      const hadBest = Number.isFinite(old.bestScore);
+      let stars = Math.max(old.stars || 0, res.stars || 0);
+      let bestScore = hadBest ? old.bestScore : undefined;
+      if (hasScore) {
+        const better = !hadBest || res.score.total > old.bestScore;
+        if (better) { bestScore = res.score.total; stars = res.stars || 0; }
+        else stars = old.stars || 0;
+        res.score.best = bestScore;
+        res.score.isBest = better;
+      }
       p[id] = { done: old.done || !res.partial, stars, partial: !((old.done) || !res.partial) };
+      if (Number.isFinite(bestScore)) p[id].bestScore = bestScore;
       saveProgress(p);
     },
 
@@ -476,6 +487,7 @@
       const m = { id: def.id, def, time: 0, status: 'active', result: null, targets: [], hold: 0 };
       def.setup(game, m);
       RS.Rocket.syncDef(game.rocket);
+      RS.Scoring.init(game, m);
       return m;
     },
 
@@ -483,7 +495,13 @@
       if (m.status !== 'active') return null;
       m.status = res.fail ? 'fail' : 'success';
       m.result = res;
+      res.score = RS.Scoring.evaluate(game, m, res);
+      res.stars = res.score.stars;
       if (!res.fail) RS.Missions.record(m.id, res);
+      else {
+        const old = RS.Missions.progress[m.id];
+        if (old && Number.isFinite(old.bestScore)) res.score.best = old.bestScore;
+      }
       return res;
     },
 
@@ -511,6 +529,7 @@
           const tp = t.kind === 'incoming' ? t : targetPos(game, t);
           const d = Math.hypot(tp.x - rk.x, tp.y - rk.y);
           if (d <= m.def.proximity && !rk.landed) {
+            m.missDistance = d;
             t.alive = false; t.destroyed = true;
             RS.Rocket.cutEngine(rk);
             const speed = Math.hypot(rk.vx, rk.vy);
@@ -534,6 +553,7 @@
       const m = game.mission;
       if (!m || m.status !== 'active') return null;
       if (m.def.campaign) { campaignLand(m.campaign, ev); return null; }
+      RS.Scoring.recordLanding(game, m, ev);
       if (m.def.onLand) {
         const r = m.def.onLand(game, m, ev);
         if (r) return RS.Missions.finish(game, m, r);
@@ -544,6 +564,7 @@
     onCrash(game, ev) {
       const m = game.mission;
       if (!m || m.status !== 'active') return null;
+      RS.Scoring.recordImpact(game, m, ev);
       const impact = ev.impact || {};
       if (m.def.onMissileImpact && impact.missile) {
         const r = m.def.onMissileImpact(game, m, ev);
@@ -609,11 +630,13 @@
     const cur = CAMPAIGN[m.index];
     if (!cur) return null;
     if (ev.body === 'mars') m.visitedMars = true;
+    const gameMission = RS.game && RS.game.mission;
     let ok = false;
     if (cur.id === 'moon' && ev.body === 'moon' && ev.safe) ok = true;
     if (cur.id === 'mars' && ev.body === 'mars' && ev.safe) ok = true;
     if (cur.id === 'return' && ev.body === 'earth' && ev.safe && m.visitedMars) ok = true;
     if (!ok) return null;
+    if (gameMission && gameMission.campaign === m) RS.Scoring.recordLanding(RS.game, gameMission, ev);
     const done = CAMPAIGN[m.index];
     m.done.push(done.id);
     m.index++;
