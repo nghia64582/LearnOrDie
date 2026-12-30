@@ -25,7 +25,7 @@ python -m http.server 8000
 |---|---|
 | **W** / **Shift** | Giữ để tăng ga dần theo mức ga hiện tại |
 | **S** | Giữ để giảm ga dần theo mức ga hiện tại |
-| **Ctrl** + kéo chuột / bấm chuột | Kéo cần ga bên phải hoặc bấm vào rãnh để đặt mức ga |
+| Kéo chuột / bấm chuột | Kéo cần ga bên phải hoặc bấm vào rãnh để đặt mức ga |
 | **Z** | Ga tối đa ngay lập tức |
 | **X** | Tắt động cơ ngay lập tức |
 | **A** / **D** | Xoay trái / xoay phải |
@@ -52,7 +52,7 @@ Tốc độ thay đổi là |dT/dt| = a + b·T, với T là mức ga tính bằn
 
 ### Cần gạt điều khiển ga
 
-Cần gạt nằm ở mép phải màn hình; bảng nhiệm vụ và bản đồ nhỏ được dịch sang trái để không che cần gạt. Giữ **Ctrl** để kéo tay nắm hoặc bấm trực tiếp vào rãnh. Khi không giữ **Ctrl**, cần gạt hiển thị mờ và bỏ qua thao tác chuột. Phím **W** / **Shift**, **S**, **Z** và **X** cũng di chuyển cần gạt này.
+Cần gạt nằm ở mép phải màn hình; bảng nhiệm vụ và bản đồ nhỏ được dịch sang trái để không che cần gạt. Kéo tay nắm hoặc bấm trực tiếp vào rãnh bằng chuột. Cần gạt hiển thị mờ khi chuột ở ngoài và rõ lên khi đưa chuột tới hoặc đang kéo. Phím **W** / **Shift**, **S**, **Z** và **X** cũng di chuyển cần gạt này.
 
 - Thang bên trái là phần trăm công suất (0–100%). Thang bên phải là gia tốc do lực đẩy theo khối lượng hiện tại, tính bằng m/s²; giá trị thay đổi khi tàu tiêu thụ nhiên liệu hoặc tách tầng.
 - Vạch xanh **Cân bằng 1g** cho biết mức ga để lực đẩy bằng trọng lượng của tàu theo trọng lực tại vị trí hiện tại của thiên thể chi phối. Nếu không thể giữ cân bằng, cần gạt báo đỏ **Không đủ lực**.

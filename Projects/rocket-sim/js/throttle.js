@@ -1,10 +1,10 @@
-// rocket-sim – cần gạt điều khiển ga bằng Ctrl + chuột.
+// rocket-sim – cần gạt điều khiển ga bằng chuột.
 (function () {
   'use strict';
   const RS = window.RS;
 
   let game = null, root = null, canvas = null, ctx = null;
-  let ctrl = false, dragging = false, pointerId = null, dragOffset = 0;
+  let hovered = false, dragging = false, pointerId = null, dragOffset = 0;
   let W = 220, H = 450, dpr = 1, top = 70, bottom = 400;
   let shownRocket = null, shownMax = 0, accelStep = 0, hoverShown = null;
   let ticks = new Map();
@@ -20,8 +20,9 @@
 
   function syncAppearance() {
     if (!root) return;
-    root.classList.toggle('active', ctrl);
-    root.classList.toggle('enabled', ctrl && playable());
+    const active = hovered || dragging;
+    root.classList.toggle('active', active);
+    root.classList.toggle('enabled', active && playable());
   }
 
   function stopDrag() {
@@ -31,11 +32,6 @@
     }
     pointerId = null;
     if (root) root.classList.remove('dragging');
-  }
-
-  function setCtrl(v) {
-    ctrl = !!v;
-    if (!ctrl && dragging) stopDrag();
     syncAppearance();
   }
 
@@ -52,28 +48,29 @@
     canvas = document.getElementById('throttle-canvas');
     ctx = canvas.getContext('2d');
 
-    window.addEventListener('keydown', (e) => {
-      if (e.key === 'Control' || e.code === 'ControlLeft' || e.code === 'ControlRight') setCtrl(true);
-      else setCtrl(e.ctrlKey);
-    });
-    window.addEventListener('keyup', (e) => {
-      if (e.key === 'Control' || e.code === 'ControlLeft' || e.code === 'ControlRight') setCtrl(false);
-      else setCtrl(e.ctrlKey);
-    });
-    window.addEventListener('blur', () => { setCtrl(false); stopDrag(); });
+    function contains(e) {
+      const r = root.getBoundingClientRect();
+      return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+    }
+    root.addEventListener('pointerenter', () => { hovered = true; syncAppearance(); });
+    root.addEventListener('pointerleave', () => { hovered = false; syncAppearance(); });
+    window.addEventListener('blur', () => { hovered = false; stopDrag(); });
     window.addEventListener('pointermove', (e) => {
-      if (!dragging) { if (e.ctrlKey !== ctrl) setCtrl(e.ctrlKey); return; }
+      if (!dragging) return;
       if (e.pointerId !== pointerId) return;
       e.preventDefault();
-      if (!e.ctrlKey) { setCtrl(false); return; }
+      e.stopPropagation();
+      hovered = contains(e);
       setFromPointer(e);
+      syncAppearance();
     }, { passive: false });
 
     root.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       e.stopPropagation();
-      setCtrl(e.ctrlKey);
-      if (!ctrl || !playable() || e.button !== 0 || dragging) return;
+      hovered = true;
+      syncAppearance();
+      if (!playable() || e.button !== 0 || dragging) return;
       const r = canvas.getBoundingClientRect();
       const x = e.clientX - r.left, y = e.clientY - r.top;
       const handleY = yOf(game.rocket.throttle);
@@ -89,7 +86,10 @@
 
     function end(e) {
       if (!dragging || (e.pointerId !== undefined && e.pointerId !== pointerId)) return;
-      if (e.type === 'pointerup' && e.ctrlKey) setFromPointer(e);
+      if (e.type === 'pointerup') {
+        setFromPointer(e);
+        hovered = contains(e);
+      }
       e.preventDefault();
       stopDrag();
     }
@@ -261,7 +261,7 @@
     const cx = cxOf();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
-    const active = ctrl && playable();
+    const active = (hovered || dragging) && playable();
 
     rr(0.5, 0.5, W - 1, H - 1, 9);
     ctx.fillStyle = 'rgba(8,12,28,0.86)'; ctx.fill();
@@ -282,7 +282,7 @@
 
     text('CẦN GA', 47, 15, 'left', '#8fb8ff', 12, true);
     const hint = !playable() ? (game.state === 'paused' ? 'Đang tạm dừng' : 'Không điều khiển') :
-      active ? 'Kéo hoặc bấm để đặt ga' : 'Giữ Ctrl để điều chỉnh';
+      'Kéo hoặc bấm để đặt ga';
     text(hint, 47, 32, 'left', active ? '#7ed957' : '#aab3c5', 11, false);
 
     const leftLabel = cx - 48, rightLabel = cx + 48;
@@ -314,7 +314,7 @@
     }
 
     const hy = yOf(hoverShown);
-    const hovered = hoverShown !== null;
+    const showHoverMark = hoverShown !== null;
 
     // Thang phần trăm bên trái.
     const skipAlt = (bottom - top) / 10 < 23;
@@ -350,7 +350,7 @@
     info.accelLabels = accelLabels;
 
     // Vạch cân bằng trọng lực.
-    if (hovered) {
+    if (showHoverMark) {
       const color = info.insufficient ? '#ff5c64' : '#7ed957';
       ctx.save();
       ctx.strokeStyle = color;
@@ -396,7 +396,7 @@
     ctx.restore();
 
     // Đánh dấu lại vạch cân bằng hai bên tay cầm để không bị che hoàn toàn.
-    if (hovered) {
+    if (showHoverMark) {
       ctx.fillStyle = info.insufficient ? '#ff5c64' : '#7ed957';
       rr(cx - 43, hy - 2, 7, 4, 1); ctx.fill();
       rr(cx + 36, hy - 2, 7, 4, 1); ctx.fill();
