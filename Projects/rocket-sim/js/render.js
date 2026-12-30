@@ -582,9 +582,9 @@
     }
     ctx.rotate(-rk.angle);
     const st = rk.stages[rk.stageIndex];
-    const thrusting = st && rk.throttle > 0 && st.fuel > 0;
+    const thrusting = st && RS.Rocket.actualThrottle(rk) > 0 && st.fuel > 0;
     if (def.type === 'missile') {
-      if (thrusting) flame(ctx, -L / 2 - W * 0.3, W, L * 0.8, rk.throttle, W * 0.45);
+      if (thrusting) flame(ctx, -L / 2 - W * 0.3, W, L * 0.8, RS.Rocket.actualThrottle(rk), W * 0.45);
       // loa phụt
       ctx.fillStyle = '#444';
       ctx.beginPath(); ctx.moveTo(-L / 2, -W * 0.3); ctx.lineTo(-L / 2 - W * 0.35, -W * 0.45); ctx.lineTo(-L / 2 - W * 0.35, W * 0.45); ctx.lineTo(-L / 2, W * 0.3); ctx.closePath(); ctx.fill();
@@ -608,7 +608,7 @@
       ctx.restore();
       return;
     }
-    if (thrusting) flame(ctx, -L / 2 - W * 0.2, W, L, rk.throttle, W * 0.42);
+    if (thrusting) flame(ctx, -L / 2 - W * 0.2, W, L, RS.Rocket.actualThrottle(rk), W * 0.42);
     if (def.type === 'lander') {
       // chân đáp
       ctx.strokeStyle = '#b8bcc6';
@@ -794,7 +794,8 @@
 
   function drawMinimap(ctx, game, w, h) {
     const size = 170;
-    const mx = w - size - 12, my = h - size - 12;
+    const mapOffset = RS.ThrottleLever ? RS.ThrottleLever.mapOffset(game) : 0;
+    const mx = w - size - 12 - mapOffset, my = h - size - 12;
     ctx.save();
     ctx.fillStyle = 'rgb(8,12,28)';
     ctx.strokeStyle = 'rgba(255,255,255,0.25)';
@@ -1074,7 +1075,7 @@
     const hHeight = 38;
     const hBottom = h - 10;
     const hTop = hBottom - hHeight;
-    const right = w - 170 - 12 - 12; // bên trái bản đồ nhỏ
+    const right = w - 170 - 12 - 12 - (RS.ThrottleLever ? RS.ThrottleLever.mapOffset(game) : 0); // bên trái bản đồ nhỏ
     const vWidth = 80;
     const vBottom = hTop - 4;
 

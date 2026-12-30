@@ -79,7 +79,7 @@
       const RC = rk.def || RS.CONFIG.rocket;
       const td = throttleDt === undefined ? dt : throttleDt;
       if (RS.Input.down('KeyW', 'ShiftLeft', 'ShiftRight')) rk.throttle = RS.Input.changeThrottle(rk.throttle, td, 1);
-      if (RS.Input.down('KeyS', 'ControlLeft', 'ControlRight')) rk.throttle = RS.Input.changeThrottle(rk.throttle, td, -1);
+      if (RS.Input.down('KeyS')) rk.throttle = RS.Input.changeThrottle(rk.throttle, td, -1);
       let rot = 0;
       if (RS.Input.down('KeyA', 'ArrowLeft')) rot += 1;
       if (RS.Input.down('KeyD', 'ArrowRight')) rot -= 1;

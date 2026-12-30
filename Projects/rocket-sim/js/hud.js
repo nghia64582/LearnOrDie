@@ -5,6 +5,10 @@
   const C = RS.CONFIG;
 
   const $ = (id) => document.getElementById(id);
+  function stActualAccel(rk, actual) {
+    const st = rk.stages[rk.stageIndex];
+    return st ? st.thrust * actual / RS.Rocket.mass(rk) : 0;
+  }
   let els = null;
 
   function bar(el, frac, color) {
@@ -18,7 +22,7 @@
         speed: $('h-speed'), vspeed: $('h-vspeed'), hspeed: $('h-hspeed'),
         fuel: $('h-fuel'), fuelbar: $('h-fuelbar'), fuelTotal: $('h-fueltotal'), fuelTotalBar: $('h-fueltotalbar'),
         structure: $('h-structure'), structureBar: $('h-structurebar'),
-        alt: $('h-alt'), pos: $('h-pos'), throttle: $('h-throttle'), throttleBar: $('h-throttlebar'),
+        alt: $('h-alt'), pos: $('h-pos'), throttle: $('h-throttle'), actualThrottle: $('h-actual-throttle'), actualThrottleBar: $('h-actual-throttlebar'), throttleBar: $('h-throttlebar'),
         heading: $('h-heading'), body: $('h-body'), twr: $('h-twr'),
         peri: $('h-peri'), apo: $('h-apo'), stage: $('h-stage'), warp: $('h-warp'),
         mission: $('h-mission'), missionList: $('h-missionlist'), missionName: $('h-mission-name'), missionInfo: $('h-missioninfo'),
@@ -45,6 +49,9 @@
       els.pos.textContent = '(' + RS.fmtNum(rk.x / 1000) + ', ' + RS.fmtNum(rk.y / 1000) + ') km';
       els.body.textContent = dom.name;
       els.throttle.textContent = RS.fmtPct(rk.throttle * 100);
+      const actualThrottle = RS.Rocket.actualThrottle(rk);
+      els.actualThrottle.textContent = RS.fmtPct(actualThrottle * 100) + ' · ' + RS.fmtNum(stActualAccel(rk, actualThrottle)) + ' m/s²';
+      bar(els.actualThrottleBar, actualThrottle, '#ff9f43');
       bar(els.throttleBar, rk.throttle, '#ffb347');
 
       // Hướng: 0° = thẳng đứng hướng ra ngoài so với thiên thể chi phối, + = nghiêng sang phải? Hiển thị so với phương thẳng đứng lên trên (trục +Y).
@@ -65,7 +72,7 @@
 
       const st = rk.stages[rk.stageIndex];
       const gLoc = dom.mu / (r * r);
-      const twr = st ? (st.thrust * rk.throttle) / (RS.Rocket.mass(rk) * gLoc) : 0;
+      const twr = st ? (st.thrust * RS.Rocket.actualThrottle(rk)) / (RS.Rocket.mass(rk) * gLoc) : 0;
       els.twr.textContent = RS.fmtNum(twr);
       els.stage.textContent = st ? st.name + ' (' + RS.fmtNum(rk.stageIndex + 1) + '/' + RS.fmtNum(rk.stages.length) + ')' : '—';
       els.warp.textContent = (Number.isFinite(game.warp) ? RS.fmtNum(game.warp) + 'x' : '—') + (game.warpLimited ? ' ⚠' : '');

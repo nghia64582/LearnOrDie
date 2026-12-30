@@ -19,8 +19,10 @@
     <div class="row"><span>Vị trí</span><b id="h-pos">0</b></div>
     <div class="row"><span>Thiên thể chi phối</span><b id="h-body">—</b></div>
     <div class="row"><span>Hướng mũi</span><b id="h-heading">0°</b></div>
-    <div class="row"><span>Ga</span><b id="h-throttle">0%</b></div>
+    <div class="row"><span>Ga lệnh</span><b id="h-throttle">0%</b></div>
     <div class="bar"><div id="h-throttlebar"></div></div>
+    <div class="row"><span>Ga thực tế</span><b id="h-actual-throttle">0%</b></div>
+    <div class="bar"><div id="h-actual-throttlebar"></div></div>
     <div class="row"><span>Nhiên liệu tầng</span><b id="h-fuel">0</b></div>
     <div class="bar"><div id="h-fuelbar"></div></div>
     <div class="row"><span>Nhiên liệu tổng</span><b id="h-fueltotal">0</b></div>
@@ -49,6 +51,10 @@
     <button id="btn-help" class="small">Hướng dẫn (H)</button>
   </div>
 
+  <div id="throttle-lever" class="hidden" role="group" aria-label="Cần gạt điều khiển ga">
+    <canvas id="throttle-canvas"></canvas>
+  </div>
+
   <div id="h-warnings"></div>
   <div id="toast" class="hidden"></div>
   <div id="landed" class="banner hidden"><span id="landed-text"></span></div>
@@ -58,9 +64,10 @@
     <div class="title">ĐIỀU KHIỂN</div>
     <table>
       <tr><td>W / Shift</td><td>Tăng ga dần theo mức hiện tại</td></tr>
-      <tr><td>S / Ctrl</td><td>Giảm ga dần theo mức hiện tại</td></tr>
+      <tr><td>S</td><td>Giảm ga dần theo mức hiện tại</td></tr>
       <tr><td>Z</td><td>Ga tối đa ngay lập tức</td></tr>
       <tr><td>X</td><td>Tắt động cơ ngay lập tức</td></tr>
+      <tr><td>Ctrl + chuột</td><td>Kéo cần ga hoặc bấm vào rãnh</td></tr>
       <tr><td>A / D</td><td>Xoay trái / phải</td></tr>
       <tr><td>Space</td><td>Tách tầng</td></tr>
       <tr><td>Con lăn / + −</td><td>Phóng to / thu nhỏ</td></tr>
@@ -72,7 +79,8 @@
       <tr><td>H</td><td>Ẩn/hiện bảng này</td></tr>
     </table>
     <p style="font-size:12px;line-height:1.4;margin:8px 0 0">Giữ phím 4 giây để tăng từ 0% lên 100% hoặc giảm từ 100% về 0%.<br>
-    Ga thay đổi chậm khi mức ga thấp (10%/s) và nhanh dần khi mức ga cao (đến khoảng 50%/s).</p>
+    Ga thay đổi chậm khi mức ga thấp (10%/s) và nhanh dần khi mức ga cao (đến khoảng 50%/s).<br><br>
+    Cần ga bên phải chỉ chỉnh được khi giữ <b>Ctrl</b>. Vạch cam là lực đẩy thực tế: động cơ cần khoảng 1 giây để đạt mức lệnh. Vạch xanh là mức ga cân bằng với trọng lực tại vị trí hiện tại.</p>
   </div>
 
   <!-- Màn hình bắt đầu: chọn nhiệm vụ -->
@@ -127,6 +135,7 @@
   <script src="js/particles.js"></script>
   <script src="js/timemarkers.js"></script>
   <script src="js/render.js"></script>
+  <script src="js/throttle.js"></script>
   <script src="js/hud.js"></script>
   <script src="js/main.js"></script>
 </body>

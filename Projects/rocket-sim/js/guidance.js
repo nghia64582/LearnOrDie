@@ -289,18 +289,18 @@
       const p = panel.getBoundingClientRect();
       if (p.height && p.bottom + 8 > y) return null;
     }
-    return rect(w - size - 12, y, size, size);
+    return rect(w - size - 12 - (RS.ThrottleLever ? RS.ThrottleLever.mapOffset(game) : 0), y, size, size);
   }
 
   function obstacles(game, w, h, showRulers) {
     const out = [];
-    for (const id of ['hud', 'missions', 'help', 'h-warnings', 'toast', 'landed']) {
+    for (const id of ['hud', 'missions', 'help', 'h-warnings', 'toast', 'landed', 'throttle-lever']) {
       const el = document.getElementById(id);
       if (!el || el.classList.contains('hidden')) continue;
       const r = el.getBoundingClientRect();
       if (r.width > 0 && r.height > 0) out.push(rect(r.left - 3, r.top - 3, r.width + 6, r.height + 6));
     }
-    out.push(rect(w - 182, h - 182, 170, 170));
+    out.push(rect(w - 182 - (RS.ThrottleLever ? RS.ThrottleLever.mapOffset(game) : 0), h - 182, 170, 170));
     const lm = targets(game).length ? localMapRect(game, w, h) : null;
     if (lm) out.push(lm);
     if (showRulers && RS.Render && RS.Render.rulerRects) {

@@ -12,6 +12,7 @@
     throttleControl: {
       minRate: 10,          // %/s khi ga ở 0%
       fullTravelTime: 4.0,  // giây để đi hết 0% → 100% hoặc 100% → 0%
+      responseTime: 0.3,    // hằng số thời gian động cơ (giây mô phỏng)
     },
     warpLevels: [1, 2, 5, 10, 50, 100, 1000],
     maxWarpWhileThrusting: 2, // Khi đang đốt động cơ chỉ cho tua tối đa 2x

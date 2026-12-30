@@ -22,6 +22,7 @@
         stages: VC.stages.map((s) => ({ ...s, fuel: s.fuelMass })),
         stageIndex: 0,
         throttle: 0,
+        actualThrottle: 0,
         angle: Math.PI / 2, // hướng mũi, 0 = sang phải, PI/2 = lên trên
         x: 0, y: 0, vx: 0, vy: 0,
         structure: 100,
@@ -104,13 +105,35 @@
     // Gia tốc phi trọng lực (đẩy + cản) – dùng cho cảm giác G.
     nonGrav: { ax: 0, ay: 0 },
 
+    actualThrottle(rk) {
+      const st = rk.stages[rk.stageIndex];
+      if (rk.crashed || !st || st.fuel <= 0) return 0;
+      return rk.actualThrottle || 0;
+    },
+
+    cutEngine(rk) {
+      rk.throttle = 0;
+      rk.actualThrottle = 0;
+    },
+
+    updateEngine(rk, dt) {
+      const st = rk.stages[rk.stageIndex];
+      if (rk.crashed || !st || st.fuel <= 0) { rk.actualThrottle = 0; return; }
+      const target = Math.max(0, Math.min(1, rk.throttle));
+      const tau = RS.CONFIG.throttleControl.responseTime;
+      let a = rk.actualThrottle || 0;
+      a += (target - a) * (1 - Math.exp(-dt / tau));
+      if (Math.abs(target - a) < 0.0005) a = target;
+      rk.actualThrottle = a;
+    },
+
     accel(rk, bodies, x, y, vx, vy, out) {
       const g = RS.Physics.gravity(bodies, x, y, _g);
       let ax = g.ax, ay = g.ay;
       let nx = 0, ny = 0;
       const st = rk.stages[rk.stageIndex];
-      if (st && rk.throttle > 0 && st.fuel > 0 && !rk.crashed) {
-        const a = (st.thrust * rk.throttle) / RS.Rocket.mass(rk);
+      if (st && RS.Rocket.actualThrottle(rk) > 0 && st.fuel > 0 && !rk.crashed) {
+        const a = (st.thrust * RS.Rocket.actualThrottle(rk)) / RS.Rocket.mass(rk);
         nx += a * Math.cos(rk.angle);
         ny += a * Math.sin(rk.angle);
       }
@@ -138,6 +161,7 @@
     step(rk, bodies, dt, prevBodies) {
       if (rk.crashed) return;
       const R = RS.Rocket;
+      R.updateEngine(rk, dt);
 
       if (rk.landed) {
         const b = rk.landedBody;
@@ -146,8 +170,8 @@
         rk.heat = Math.max(0, rk.heat - dt);
         // Cất cánh khi lực đẩy hướng ra ngoài lớn hơn trọng lực
         const st = rk.stages[rk.stageIndex];
-        if (st && rk.throttle > 0 && st.fuel > 0) {
-          const a = (st.thrust * rk.throttle) / R.mass(rk);
+        if (st && R.actualThrottle(rk) > 0 && st.fuel > 0) {
+          const a = (st.thrust * RS.Rocket.actualThrottle(rk)) / R.mass(rk);
           const outward = a * Math.cos(R.tiltDeg(rk, b) * Math.PI / 180);
           const gLoc = b.mu / ((b.radius + R.extent(rk, b)) ** 2);
           if (outward > gLoc * 1.001) {
@@ -211,10 +235,13 @@
 
     consumeFuel(rk, dt) {
       const st = rk.stages[rk.stageIndex];
-      if (!st || rk.throttle <= 0 || st.fuel <= 0) return;
-      const burn = (st.thrust * rk.throttle) / (st.isp * VC.g0);
+      if (!st || RS.Rocket.actualThrottle(rk) <= 0 || st.fuel <= 0) return;
+      const burn = (st.thrust * RS.Rocket.actualThrottle(rk)) / (st.isp * VC.g0);
       st.fuel = Math.max(0, st.fuel - burn * dt);
-      if (st.fuel === 0) rk.events.push({ type: 'fuelout', text: st.name + ' đã hết nhiên liệu' });
+      if (st.fuel === 0) {
+        rk.actualThrottle = 0;
+        rk.events.push({ type: 'fuelout', text: st.name + ' đã hết nhiên liệu' });
+      }
     },
 
     contact(rk, b) {
@@ -259,7 +286,7 @@
       rk.landed = true;
       rk.landedBody = b;
       rk.landedAngle = a;
-      rk.throttle = 0;
+      RS.Rocket.cutEngine(rk);
       RS.Rocket.placeOnSurface(rk);
       const safe = damage === 0;
       rk.events.push({
@@ -274,7 +301,7 @@
       rk.crashed = true;
       rk.landed = false;
       rk.structure = 0;
-      rk.throttle = 0;
+      RS.Rocket.cutEngine(rk);
       rk.events.push({ type: 'crash', text: reason, impact: impact || null });
     },
 

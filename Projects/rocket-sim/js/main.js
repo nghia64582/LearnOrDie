@@ -235,7 +235,7 @@
     let limited = false;
     if (inAtmosphereOrNearSurface() && C.warpLevels[idx] > 1) { idx = 0; limited = true; }
     const st = rk.stages[rk.stageIndex];
-    const thrusting = st && rk.throttle > 0 && st.fuel > 0 && !rk.landed;
+    const thrusting = st && (rk.throttle > 0 || RS.Rocket.actualThrottle(rk) > 0) && st.fuel > 0 && !rk.landed;
     if (thrusting) {
       while (C.warpLevels[idx] > C.maxWarpWhileThrusting) { idx--; limited = true; }
     }
@@ -272,7 +272,7 @@
       else if (game.state !== 'playing') continue;
       else if (a === 'stage') { if (RS.Rocket.stage(rk)) handleEvents(); }
       else if (a === 'full') rk.throttle = 1;
-      else if (a === 'cut') rk.throttle = 0;
+      else if (a === 'cut') RS.Rocket.cutEngine(rk);
       else if (a === 'warpUp') game.warpIndex = Math.min(C.warpLevels.length - 1, game.warpIndex + 1);
       else if (a === 'warpDown') game.warpIndex = Math.max(0, game.warpIndex - 1);
     }
@@ -412,7 +412,7 @@
     if (m && m.def.campaign && m.lastCampaign) { toast('✔ Hoàn thành: ' + m.lastCampaign.text, 'ok'); m.lastCampaign = null; }
     if (res) {
       if (res.fail) {
-        if (!rk.crashed) { rk.crashed = true; rk.throttle = 0; }
+        if (!rk.crashed) { rk.crashed = true; RS.Rocket.cutEngine(rk); }
         game.state = 'crashed';
         document.getElementById('crash-reason').textContent = res.text;
         document.getElementById('crash-stars').textContent = '';
@@ -440,7 +440,7 @@
 
   function holdFinishedCraft() {
     const rk = game.rocket;
-    rk.throttle = 0;
+    RS.Rocket.cutEngine(rk);
     if (rk.landed && !rk.crashed && rk.landedBody) {
       RS.Rocket.placeOnSurface(rk);
       return;
@@ -462,11 +462,11 @@
   function emitTrail(dt) {
     const rk = game.rocket;
     const st = rk.stages[rk.stageIndex];
-    if (rk.crashed || rk.landed || !st || rk.throttle <= 0 || st.fuel <= 0) return;
+    if (rk.crashed || rk.landed || !st || RS.Rocket.actualThrottle(rk) <= 0 || st.fuel <= 0) return;
     const b = RS.Planets.dominant(game.bodies, rk.x, rk.y);
     if (!b.atmosphere) return;
     if (RS.Terrain.altitude(b, rk.x, rk.y) > b.atmosphere.height) return;
-    game.trailAcc += dt * 30 * rk.throttle;
+    game.trailAcc += dt * 30 * RS.Rocket.actualThrottle(rk);
     const ext = (rk.def.length / 2) + 1;
     while (game.trailAcc >= 1) {
       game.trailAcc -= 1;
@@ -620,6 +620,7 @@
     // Camera bám chính xác tàu; chỉ độ phóng to được làm mượt.
     renderInterpolated(() => RS.Render.draw(ctx, game, window.innerWidth, window.innerHeight));
     RS.HUD.update(game);
+    RS.ThrottleLever.update(game, real);
 
     if (game.toastTimer > 0) {
       game.toastTimer -= real;
@@ -656,6 +657,7 @@
 
   RS.HUD.init();
   RS.Input.init(canvas, game);
+  RS.ThrottleLever.init(game);
   reset();
   buildMenu();
   document.getElementById('btn-restart').addEventListener('click', restart);

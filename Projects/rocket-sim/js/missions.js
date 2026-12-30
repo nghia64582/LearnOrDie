@@ -286,7 +286,7 @@
     },
     update(game, m) {
       const rk = game.rocket, e = body(game, 'earth');
-      if (rk.landed || rk.throttle > 0) { m.hold = 0; return null; }
+      if (rk.landed || rk.throttle > 0 || RS.Rocket.actualThrottle(rk) > 0.001) { m.hold = 0; return null; }
       if (RS.Planets.dominant(game.bodies, rk.x, rk.y).id !== 'earth') return null;
       const el = RS.Physics.orbitElements(e, rk.x, rk.y, rk.vx, rk.vy);
       const pe = el.rp - e.radius, ap = el.ra - e.radius;
@@ -512,7 +512,7 @@
           const d = Math.hypot(tp.x - rk.x, tp.y - rk.y);
           if (d <= m.def.proximity && !rk.landed) {
             t.alive = false; t.destroyed = true;
-            rk.throttle = 0;
+            RS.Rocket.cutEngine(rk);
             const speed = Math.hypot(rk.vx, rk.vy);
             RS.Rocket.explode(rk, 'Đánh trúng ' + t.label, { body: RS.Planets.dominant(game.bodies, rk.x, rk.y).id, speed: Math.max(60, speed * 0.3), air: true });
             return RS.Missions.finish(game, m, { success: true, stars: d < m.def.proximity * 0.35 ? 3 : 2, text: 'Đánh trúng ' + t.label + '! (cách ' + RS.fmtDist(d) + ')', airburst: true });

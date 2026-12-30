@@ -24,7 +24,8 @@ python -m http.server 8000
 | Phím | Tác dụng |
 |---|---|
 | **W** / **Shift** | Giữ để tăng ga dần theo mức ga hiện tại |
-| **S** / **Ctrl** | Giữ để giảm ga dần theo mức ga hiện tại |
+| **S** | Giữ để giảm ga dần theo mức ga hiện tại |
+| **Ctrl** + kéo chuột / bấm chuột | Kéo cần ga bên phải hoặc bấm vào rãnh để đặt mức ga |
 | **Z** | Ga tối đa ngay lập tức |
 | **X** | Tắt động cơ ngay lập tức |
 | **A** / **D** | Xoay trái / xoay phải |
@@ -48,6 +49,14 @@ Giữ **W** hoặc **S** để thay đổi ga mượt theo mức ga hiện tại
 | 100% | 50%/s |
 
 Tốc độ thay đổi là |dT/dt| = a + b·T, với T là mức ga tính bằng %, a = 10%/s và b ≈ 0.4/s. Điều khiển dùng thời gian thực, không phụ thuộc tốc độ tua thời gian. Thả phím để giữ nguyên mức ga; HUD hiển thị ga với tối đa 1 chữ số thập phân. Có thể chỉnh tốc độ ban đầu và thời gian đi hết khoảng ga trong `throttleControl` của `js/config.js`.
+
+### Cần gạt điều khiển ga
+
+Cần gạt nằm ở mép phải màn hình; bảng nhiệm vụ và bản đồ nhỏ được dịch sang trái để không che cần gạt. Giữ **Ctrl** để kéo tay nắm hoặc bấm trực tiếp vào rãnh. Khi không giữ **Ctrl**, cần gạt hiển thị mờ và bỏ qua thao tác chuột. Phím **W** / **Shift**, **S**, **Z** và **X** cũng di chuyển cần gạt này.
+
+- Thang bên trái là phần trăm công suất (0–100%). Thang bên phải là gia tốc do lực đẩy theo khối lượng hiện tại, tính bằng m/s²; giá trị thay đổi khi tàu tiêu thụ nhiên liệu hoặc tách tầng.
+- Vạch xanh **Cân bằng 1g** cho biết mức ga để lực đẩy bằng trọng lượng của tàu theo trọng lực tại vị trí hiện tại của thiên thể chi phối. Nếu không thể giữ cân bằng, cần gạt báo đỏ **Không đủ lực**.
+- Lực đẩy thực tế (vạch cam) tăng hoặc giảm dần tới mức lệnh, đạt khoảng 95% sau 1 giây. **X** đưa cần gạt về 0% và tắt lực đẩy ngay lập tức. Hết nhiên liệu thì lực đẩy bằng 0.
 
 Lưu ý về tua thời gian:
 - Trong khí quyển hoặc gần bề mặt, game tự hạ về **1x**.
@@ -160,6 +169,7 @@ rocket-sim/
     ├── guidance.js  chỉ dẫn tới mục tiêu nhiệm vụ
     ├── timemarkers.js mốc thời gian trên quỹ đạo dự đoán
     ├── input.js     bàn phím, chuột
+    ├── throttle.js  cần gạt điều khiển ga
     ├── particles.js hạt vụ nổ và bụi khi hạ cánh mạnh
     ├── render.js    vẽ canvas, minimap, mũi tên chỉ thiên thể
     ├── hud.js       HUD
