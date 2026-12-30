@@ -538,6 +538,7 @@
     let real = (now - last) / 1000;
     last = now;
     if (!(real > 0)) real = 0;
+    const elapsedReal = real;
     real = Math.min(real, 0.1);
 
     handleActions();
@@ -545,7 +546,7 @@
     const wasPlaying = game.state === 'playing';
 
     if (game.state === 'playing') {
-      RS.Input.applyContinuous(rk, real);
+      RS.Input.applyContinuous(rk, real, elapsedReal);
       updateWarp();
       if (!rk.crashed) {
         game.acc += real * game.warp;

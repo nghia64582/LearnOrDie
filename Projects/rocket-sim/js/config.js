@@ -8,6 +8,13 @@
     G: 1.0,                 // Hằng số hấp dẫn (đã gộp vào khối lượng hành tinh: mu = G * mass)
     dt: 1 / 120,            // Bước vật lý cố định (s)
     maxStepsPerFrame: 1500, // Giới hạn số bước vật lý mỗi khung hình (tránh treo máy khi tua 1000x)
+    // Tốc độ thay đổi ga khi giữ W/S, tính theo thời gian thực, dùng cho mọi phương tiện.
+    throttleBands: [
+      { from: 0.00, to: 0.10, rate: 0.05 }, // 0–10%: 5%/s
+      { from: 0.10, to: 0.30, rate: 0.10 }, // 10–30%: 10%/s
+      { from: 0.30, to: 0.60, rate: 0.15 }, // 30–60%: 15%/s
+      { from: 0.60, to: 1.00, rate: 0.20 }, // 60–100%: 20%/s
+    ],
     warpLevels: [1, 2, 5, 10, 50, 100, 1000],
     maxWarpWhileThrusting: 2, // Khi đang đốt động cơ chỉ cho tua tối đa 2x
     nearSurfaceAlt: 3000,     // Dưới độ cao này (m, ngoài khí quyển) thì tự hạ về 1x
@@ -56,7 +63,6 @@
       ],
       g0: 9.80665,
       rotateSpeed: 1.2,        // rad/s khi giữ A/D
-      throttleRate: 0.8,       // thay đổi ga mỗi giây khi giữ W/S
       dragCd: 0.5,
       dragArea: 12,            // m^2
       type: 'rocket',
@@ -68,19 +74,19 @@
         type: 'lander', name: 'Tàu đổ bộ',
         payloadMass: 300, length: 9, width: 6, legSpan: 11,
         stages: [{ name: 'Tàu đổ bộ', dryMass: 1400, fuelMass: 1600, thrust: 95000, isp: 310 }],
-        g0: 9.80665, rotateSpeed: 1.6, throttleRate: 1.2, dragCd: 0.6, dragArea: 14,
+        g0: 9.80665, rotateSpeed: 1.6, dragCd: 0.6, dragArea: 14,
       },
       missile: {
         type: 'missile', name: 'Tên lửa tấn công',
         payloadMass: 60, length: 7, width: 1.2,
         stages: [{ name: 'Động cơ', dryMass: 140, fuelMass: 110, thrust: 42000, isp: 230 }],
-        maxG: 40, g0: 9.80665, rotateSpeed: 2.2, throttleRate: 2.0, dragCd: 0.3, dragArea: 1.0,
+        maxG: 40, g0: 9.80665, rotateSpeed: 2.2, dragCd: 0.3, dragArea: 1.0,
       },
       interceptor: {
         type: 'missile', name: 'Tên lửa đánh chặn',
         payloadMass: 40, length: 6.5, width: 1.1,
         stages: [{ name: 'Động cơ', dryMass: 120, fuelMass: 300, thrust: 80000, isp: 250 }],
-        maxG: 40, g0: 9.80665, rotateSpeed: 2.6, throttleRate: 2.0, dragCd: 0.25, dragArea: 0.25,
+        maxG: 40, g0: 9.80665, rotateSpeed: 2.6, dragCd: 0.25, dragArea: 0.25,
       },
     },
 

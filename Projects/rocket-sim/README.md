@@ -23,10 +23,10 @@ python -m http.server 8000
 
 | Phím | Tác dụng |
 |---|---|
-| **W** / **Shift** | Tăng ga |
-| **S** / **Ctrl** | Giảm ga |
-| **Z** | Ga tối đa |
-| **X** | Tắt động cơ |
+| **W** / **Shift** | Giữ để tăng ga dần theo mức ga hiện tại |
+| **S** / **Ctrl** | Giữ để giảm ga dần theo mức ga hiện tại |
+| **Z** | Ga tối đa ngay lập tức |
+| **X** | Tắt động cơ ngay lập tức |
 | **A** / **D** | Xoay trái / xoay phải |
 | **Space** | Tách tầng |
 | Con lăn chuột / **+** **−** | Phóng to / thu nhỏ |
@@ -36,6 +36,17 @@ python -m http.server 8000
 | **P** | Tạm dừng |
 | **R** | Chơi lại |
 | **H** | Ẩn/hiện bảng hướng dẫn |
+
+Giữ **W** hoặc **S** để thay đổi ga với tốc độ phụ thuộc vào mức ga hiện tại, áp dụng cho mọi phương tiện:
+
+| Mức ga hiện tại | Tốc độ thay đổi |
+|---|---|
+| 0–10% | 5%/s |
+| 10–30% | 10%/s |
+| 30–60% | 15%/s |
+| 60–100% | 20%/s |
+
+Ga chuyển liên tục giữa các mức và dùng thời gian thực, không phụ thuộc tốc độ tua thời gian. Thả phím để giữ nguyên mức ga; HUD hiển thị ga với tối đa 1 chữ số thập phân. Có thể chỉnh các mức này trong `throttleBands` của `js/config.js`.
 
 Lưu ý về tua thời gian:
 - Trong khí quyển hoặc gần bề mặt, game tự hạ về **1x**.

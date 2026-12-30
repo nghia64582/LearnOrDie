@@ -42,12 +42,40 @@
 
     down(...codes) { return codes.some((c) => RS.Input.keys.has(c)); },
 
-    // Điều khiển liên tục: gọi mỗi khung hình với dt thực.
-    applyContinuous(rk, dt) {
+    // Chia thời gian tại các ranh giới để đổi mức ga liên tục.
+    changeThrottle(value, dt, direction) {
+      const bands = RS.CONFIG.throttleBands;
+      let v = Math.max(0, Math.min(1, value));
+      let remaining = Math.max(0, dt);
+      while (remaining > 1e-12) {
+        if ((direction > 0 && v >= 1) || (direction < 0 && v <= 0)) break;
+        let band = null;
+        for (const b of bands) {
+          if (direction > 0 ? (v >= b.from && v < b.to) : (v > b.from && v <= b.to)) {
+            band = b; break;
+          }
+        }
+        if (!band) break;
+        const boundary = direction > 0 ? band.to : band.from;
+        const needed = Math.abs(boundary - v) / band.rate;
+        if (remaining >= needed) {
+          v = boundary;
+          remaining -= needed;
+        } else {
+          v += direction * band.rate * remaining;
+          remaining = 0;
+        }
+      }
+      return Math.max(0, Math.min(1, v));
+    },
+
+    // Điều khiển liên tục: gọi mỗi khung hình với dt thực, không phụ thuộc tua thời gian.
+    applyContinuous(rk, dt, throttleDt) {
       if (!rk || rk.crashed) return;
       const RC = rk.def || RS.CONFIG.rocket;
-      if (RS.Input.down('KeyW', 'ShiftLeft', 'ShiftRight')) rk.throttle = Math.min(1, rk.throttle + RC.throttleRate * dt);
-      if (RS.Input.down('KeyS', 'ControlLeft', 'ControlRight')) rk.throttle = Math.max(0, rk.throttle - RC.throttleRate * dt);
+      const td = throttleDt === undefined ? dt : throttleDt;
+      if (RS.Input.down('KeyW', 'ShiftLeft', 'ShiftRight')) rk.throttle = RS.Input.changeThrottle(rk.throttle, td, 1);
+      if (RS.Input.down('KeyS', 'ControlLeft', 'ControlRight')) rk.throttle = RS.Input.changeThrottle(rk.throttle, td, -1);
       let rot = 0;
       if (RS.Input.down('KeyA', 'ArrowLeft')) rot += 1;
       if (RS.Input.down('KeyD', 'ArrowRight')) rot -= 1;
